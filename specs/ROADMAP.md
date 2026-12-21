@@ -22,7 +22,7 @@
 | 03b | `03b-projection-model.md` | [x] Completada | 01, 02, 03 | ≥ 90 % |
 | 04 | `04-odds-client.md` | [x] Completada | 01, 02, 03 | ≥ 85 % |
 | 05 | `05-gemini-context.md` | [x] Completada | 02, 03 | ≥ 85 % |
-| 06 | `06-paper-trading.md` | [ ] Pendiente | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
+| 06 | `06-paper-trading.md` | [x] Completada | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
 | 07 | `07-frontend-ui.md` | [ ] Pendiente | 06 | ≥ 80 % |
 
 ---
@@ -105,7 +105,7 @@
   - La llamada nº 31 del día UTC sale a red, o el prompt/log contiene claves.
 
 ## 06 — Paper Trading (`specs/06-paper-trading.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 166 passed, 93.51 % `backend/services`, 95.08 % `backend/api`, 99.62 % `backend/gemini`, 97.64 % `backend/odds`, 92.19 % `backend/modeling`, 93.08 % `backend/adapters`, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde en 57 archivos)
 - **Objetivo exacto:** orquestación de señales (proyección → probabilidades → EV → stake → Gemini → veredicto); registro append-only con snapshot completo (`as_of_utc`, `league_id`, `model_version`, `features_json`, `raw_odds_json`, `fair_odds`, `ev_pct`, `stake_pct`, `gemini_json`, `verdict`, `closing_odds`); liquidación con push y cuartos; CLV; drawdown y exposición diaria por liga; métricas por liga (Log-Loss vs mercado de-vigged, calibración); estado `EN_PRUEBAS` y Go-Live Gate; endpoints FastAPI.
 - **Dependencias:** 01, 02, 03, 03b, 04, 05.
 - **Cobertura mínima:** ≥ 90 %.

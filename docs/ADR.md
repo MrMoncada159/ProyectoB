@@ -15,6 +15,7 @@
 | ADR-0005 | Modelo de proyección causal walk-forward, métricas propias y DGP determinista | Aceptada | 2026-12-21 | 03b |
 | ADR-0006 | Cliente de cuotas The Odds API v4, de-vigging, emparejamiento determinista y snapshots CLV | Aceptada | 2026-12-21 | 04 |
 | ADR-0007 | Auditor cualitativo Gemini REST v1beta sobre ResilientHttpClient.post_json y veredicto Fail-Safe | Aceptada | 2026-12-21 | 05 |
+| ADR-0008 | Orquestador Paper Trading, libro SQLite inmutable con triggers, Go-Live Gate y API FastAPI | Aceptada | 2026-12-21 | 06 |
 
 ---
 
@@ -291,3 +292,37 @@ El motor necesita auditar contexto cualitativo (reportes de lesiones, *load mana
 
 #### Verificación
 Casos `E01–E22` y `T01–T08` de `specs/05-gemini-context.md`, cobertura ≥ 85 % (líneas y ramas) en `backend/gemini/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling backend/odds backend/gemini`.
+
+---
+
+## ADR-0008 — Orquestador Paper Trading, libro SQLite inmutable con triggers, Go-Live Gate y API FastAPI
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 06)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/06-paper-trading.md`
+
+#### Contexto
+Una vez cerradas las capas puras y de adaptadores (Specs 01, 02, 03, 03b, 04 y 05), el sistema necesita orquestar señales de principio a fin respetando estrictamente causalidad temporal (`as_of_utc`), aislamiento por liga, cortacircuitos de riesgo reales, regla de invocación de Gemini y auditoría contable inmutable (Constitución §0–§4), además de exponer una API REST FastAPI segura que alimente la interfaz de Spec 07.
+
+#### Decisión
+1. **Separación en `backend/services/` y `backend/api/` (Q1, Q7):** `backend/services/` concentra orquestación (`SignalOrchestrator`), liquidación exacta, métricas aisladas, Go-Live Gate y `PaperTradingRepository`. `backend/api/` expone 11 endpoints REST `/api/v1/...` sobre FastAPI (`fastapi>=0.115,<1.0`, `uvicorn>=0.30,<1.0`, `python-multipart>=0.0.9,<1.0`) con contenedor inyectable `AppContainer` y handlers HTTP que redactan secretos vía `SecretRedactor`.
+2. **Libro SQLite *append-only* con triggers y auditoría separada (Q5):** `paper_trading_signals` persiste el snapshot constitucional completo y usa triggers SQLite `BEFORE DELETE` (`trg_pt_signals_no_delete`) y `BEFORE UPDATE` (`trg_pt_signals_immutable_snapshot`) que permiten una única escritura de cierre/liquidación (`OLD.settled_at_utc IS NULL`). Las ejecuciones manuales posteriores de Gemini se registran en `manual_gemini_audits` sin mutar señales históricas.
+3. **Stake efectivo vs. recomendado y banca base `100.0` (Q3, Q4):** se persisten `recommended_stake_pct` (salida cruda de Spec 01) y `stake_pct` efectivo (`decision.stake_pct` solo si `verdict == APROBAR`; `0.0` en `REVISION_MANUAL` o `DESCARTAR`). Equity y drawdown cronológico se calculan sobre `PAPER_BANKROLL_BASE_UNITS = 100.0` usando únicamente señales liquidadas con `settled_at_utc < as_of_utc`.
+4. **CLV, Log-Loss binario ponderado, calibración y Go-Live Gate (Q2, Q6):** `clv_pct = 100 * (decimal_odds / closing_fair_odds - 1)`. Log-Loss binario ponderado de 5 estados (`WIN: 1.0/1`, `HALF_WIN: 0.5/1`, `PUSH: 0.0`, `HALF_LOSS: 0.5/0`, `LOSS: 1.0/0`) comparando `p_model = 1 / fair_odds` vs. `market_fair_prob`. Curva de calibración de `10` bins + ECE y tabla append-only `league_calibration_reviews` para `calibration_reviewed=True`. Estado `LISTA_PARA_OPERAR` exigiendo simultáneamente las 4 condiciones del Go-Live Gate.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Validar inmutabilidad solo en Python | Menos DDL SQL | Un script SQL directo podría alterar snapshots o re-liquidar | Triggers SQLite blindan el invariante en motor |
+| Mezclar `manual_gemini_audits` dentro de `paper_trading_signals` | Una sola tabla | Obliga a hacer `UPDATE` sobre `gemini_json` y `verdict` | Viola inmutabilidad absoluta del snapshot |
+| Calcular drawdown sobre todas las liquidaciones sin `as_of_utc` | Query más simple | Introduce *lookahead bias* en simulaciones históricas | Viola Constitución §2 (`as_of_utc`) |
+
+#### Consecuencias
+- **Positivas:** trazabilidad contable inviolable a nivel de BD, separación limpia dominio/HTTP lista para Spec 07, cero exposición de secretos en respuestas FastAPI y cobertura cruzada algebraica con Spec 01.
+- **Negativas / costes:** añade 3 dependencias de API (`fastapi`, `uvicorn`, `python-multipart`) a `pyproject.toml`; la liquidación y la revisión de calibración son operaciones explícitas append-only.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E24` y `T01–T08` de `specs/06-paper-trading.md`, cobertura ≥ 90 % (líneas y ramas) en `backend/services/` y `backend/api/`, y `mypy --strict` sobre los 8 paquetes.
