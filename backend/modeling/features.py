@@ -1,0 +1,382 @@
+"""Strictly causal feature engineering with completion buffer and league isolation."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+import math
+
+from backend.adapters.clock import format_utc_iso, validate_as_of_utc
+from backend.adapters.stats_contracts import GameRecord, GameStatus, TeamBoxScoreRecord
+from backend.adapters.stats_repository import StatsHistoryRepository
+from backend.leagues import LeagueConfig
+from backend.modeling.contracts import (
+    BACK_TO_BACK_HOURS,
+    GAME_COMPLETION_BUFFER,
+    LEAGUE_REFERENCE_MIN_TEAM_GAMES,
+    THREE_IN_FOUR_WINDOW,
+    LeagueReference,
+    MatchupFeatures,
+    MissingReason,
+    TargetGame,
+    TeamFeatureSnapshot,
+    WindowStats,
+)
+from backend.modeling.exceptions import (
+    DataLeakageError,
+    FeatureComputationError,
+    LeagueIsolationError,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _TeamGameMetrics:
+    game_id: str
+    team_id: str
+    tipoff_utc: datetime
+    efg_pct: float
+    tov_pct: float
+    orb_pct: float
+    drb_pct: float
+    ftr: float
+    opp_efg_pct: float
+    opp_tov_pct: float
+    opp_ftr: float
+    three_par: float
+    pace: float
+    ortg: float
+    drtg: float
+
+
+def _possessions(box: TeamBoxScoreRecord) -> float:
+    return float(box.fga) + 0.44 * float(box.fta) - float(box.orb) + float(box.turnovers)
+
+
+def _compute_team_game_metrics(
+    *,
+    team: TeamBoxScoreRecord,
+    opp: TeamBoxScoreRecord,
+    overtime_periods: int,
+    regulation_minutes: int,
+) -> _TeamGameMetrics:
+    poss_team = _possessions(team)
+    poss_opp = _possessions(opp)
+    poss_game = 0.5 * (poss_team + poss_opp)
+    if poss_game <= 0.0:
+        raise FeatureComputationError(
+            f"Non-positive possessions ({poss_game!r}) in game {team.game_id!r}"
+        )
+
+    actual_minutes = float(regulation_minutes + 5 * overtime_periods)
+    pace = poss_game * float(regulation_minutes) / actual_minutes
+    ortg = 100.0 * float(team.points) / poss_game
+    drtg = 100.0 * float(opp.points) / poss_game
+
+    tov_denom_team = float(team.fga) + 0.44 * float(team.fta) + float(team.turnovers)
+    tov_denom_opp = float(opp.fga) + 0.44 * float(opp.fta) + float(opp.turnovers)
+    orb_denom = team.orb + opp.drb
+    drb_denom = team.drb + opp.orb
+
+    if tov_denom_team <= 0.0 or tov_denom_opp <= 0.0:
+        raise FeatureComputationError(
+            f"Non-positive TOV% denominator in game {team.game_id!r}"
+        )
+    if orb_denom == 0 or drb_denom == 0:
+        raise FeatureComputationError(
+            f"Zero rebound denominator in game {team.game_id!r} for team {team.team_id!r}"
+        )
+
+    return _TeamGameMetrics(
+        game_id=team.game_id,
+        team_id=team.team_id,
+        tipoff_utc=team.tipoff_utc,
+        efg_pct=(float(team.fgm) + 0.5 * float(team.fg3m)) / float(team.fga),
+        tov_pct=float(team.turnovers) / tov_denom_team,
+        orb_pct=float(team.orb) / float(orb_denom),
+        drb_pct=float(team.drb) / float(drb_denom),
+        ftr=float(team.ftm) / float(team.fga),
+        opp_efg_pct=(float(opp.fgm) + 0.5 * float(opp.fg3m)) / float(opp.fga),
+        opp_tov_pct=float(opp.turnovers) / tov_denom_opp,
+        opp_ftr=float(opp.ftm) / float(opp.fga),
+        three_par=float(team.fg3a) / float(team.fga),
+        pace=pace,
+        ortg=ortg,
+        drtg=drtg,
+    )
+
+
+def _weighted_window(
+    rows: list[_TeamGameMetrics],
+    window_games: int,
+) -> WindowStats:
+    recent = list(reversed(rows[-window_games:]))
+    half_life = window_games / 2.0
+    weights = [0.5 ** (idx / half_life) for idx in range(len(recent))]
+    weight_sum = math.fsum(weights)
+
+    def _wavg(values: list[float]) -> float:
+        return math.fsum(w * v for w, v in zip(weights, values, strict=True)) / weight_sum
+
+    return WindowStats(
+        window_games=window_games,
+        games_used=len(recent),
+        half_life_games=half_life,
+        efg_pct=_wavg([r.efg_pct for r in recent]),
+        tov_pct=_wavg([r.tov_pct for r in recent]),
+        orb_pct=_wavg([r.orb_pct for r in recent]),
+        drb_pct=_wavg([r.drb_pct for r in recent]),
+        ftr=_wavg([r.ftr for r in recent]),
+        opp_efg_pct=_wavg([r.opp_efg_pct for r in recent]),
+        opp_tov_pct=_wavg([r.opp_tov_pct for r in recent]),
+        opp_ftr=_wavg([r.opp_ftr for r in recent]),
+        three_par=_wavg([r.three_par for r in recent]),
+        pace=_wavg([r.pace for r in recent]),
+        ortg=_wavg([r.ortg for r in recent]),
+        drtg=_wavg([r.drtg for r in recent]),
+    )
+
+
+def _build_team_snapshot(
+    *,
+    league_config: LeagueConfig,
+    team_id: str,
+    team_rows: list[_TeamGameMetrics],
+    target_tipoff_utc: datetime,
+) -> TeamFeatureSnapshot:
+    games_available = len(team_rows)
+    complete = games_available >= league_config.min_games_played
+
+    if complete:
+        short_built = _weighted_window(team_rows, league_config.rolling_games_short)
+        long_built = _weighted_window(team_rows, league_config.rolling_games_long)
+        short_win: WindowStats | None = short_built
+        long_win: WindowStats | None = long_built
+        long_full = long_built.games_used == long_built.window_games
+    else:
+        short_win = None
+        long_win = None
+        long_full = False
+
+    if games_available > 0:
+        last_tipoff = team_rows[-1].tipoff_utc
+        computed_rest = (target_tipoff_utc - last_tipoff).total_seconds() / 3600.0
+        rest_hours: float | None = computed_rest
+        is_b2b = computed_rest < BACK_TO_BACK_HOURS
+        recent_count = sum(
+            1
+            for row in team_rows
+            if timedelta(0) < (target_tipoff_utc - row.tipoff_utc) <= THREE_IN_FOUR_WINDOW
+        )
+        is_3in4 = recent_count >= 2
+    else:
+        rest_hours = None
+        is_b2b = False
+        is_3in4 = False
+
+    return TeamFeatureSnapshot(
+        league_id=league_config.league_id,
+        team_id=team_id,
+        games_available=games_available,
+        critical_data_complete=complete,
+        short=short_win,
+        long=long_win,
+        long_window_full=long_full,
+        rest_hours=rest_hours,
+        is_back_to_back=is_b2b,
+        is_three_in_four=is_3in4,
+    )
+
+
+def _pair_and_compute_metrics(
+    *,
+    games: tuple[GameRecord, ...],
+    box_scores: tuple[TeamBoxScoreRecord, ...],
+    league_config: LeagueConfig,
+    data_cutoff_utc: datetime,
+) -> tuple[list[_TeamGameMetrics], dict[str, list[_TeamGameMetrics]]]:
+    games_by_id: dict[str, GameRecord] = {}
+    for game in games:
+        if game.league_id is not league_config.league_id:
+            raise LeagueIsolationError(
+                f"Cross-league game {game.game_id!r}: "
+                f"{game.league_id.value!r} != {league_config.league_id.value!r}"
+            )
+        if game.status is not GameStatus.FINAL:
+            raise DataLeakageError(
+                f"Non-FINAL game {game.game_id!r} returned by repository"
+            )
+        if game.tipoff_utc >= data_cutoff_utc:
+            raise DataLeakageError(
+                f"Game {game.game_id!r} tipoff_utc={format_utc_iso(game.tipoff_utc)} "
+                f">= data_cutoff_utc={format_utc_iso(data_cutoff_utc)}"
+            )
+        games_by_id[game.game_id] = game
+
+    boxes_by_game: dict[str, list[TeamBoxScoreRecord]] = {}
+    for box in box_scores:
+        if box.league_id is not league_config.league_id:
+            raise LeagueIsolationError(
+                f"Cross-league box score {box.game_id!r}/{box.team_id!r}: "
+                f"{box.league_id.value!r} != {league_config.league_id.value!r}"
+            )
+        if box.tipoff_utc >= data_cutoff_utc:
+            raise DataLeakageError(
+                f"Box score {box.game_id!r}/{box.team_id!r} "
+                f"tipoff_utc={format_utc_iso(box.tipoff_utc)} "
+                f">= data_cutoff_utc={format_utc_iso(data_cutoff_utc)}"
+            )
+        if box.game_id not in games_by_id:
+            raise FeatureComputationError(
+                f"Orphan box score for game {box.game_id!r} without matching FINAL game"
+            )
+        boxes_by_game.setdefault(box.game_id, []).append(box)
+
+    all_metrics: list[_TeamGameMetrics] = []
+    by_team: dict[str, list[_TeamGameMetrics]] = {}
+    for game in games:
+        pair = boxes_by_game.get(game.game_id)
+        if pair is None or len(pair) != 2:
+            raise FeatureComputationError(
+                f"Game {game.game_id!r} requires exactly 2 box scores, got "
+                f"{0 if pair is None else len(pair)}"
+            )
+        first, second = pair
+        if first.is_home == second.is_home:
+            raise FeatureComputationError(
+                f"Game {game.game_id!r} box scores must have one home and one away row"
+            )
+        home_box, away_box = (first, second) if first.is_home else (second, first)
+        if (
+            home_box.team_id != game.home_team_id
+            or away_box.team_id != game.away_team_id
+            or home_box.tipoff_utc != game.tipoff_utc
+            or away_box.tipoff_utc != game.tipoff_utc
+        ):
+            raise FeatureComputationError(
+                f"Box scores do not match game metadata for {game.game_id!r}"
+            )
+
+        home_metrics = _compute_team_game_metrics(
+            team=home_box,
+            opp=away_box,
+            overtime_periods=game.overtime_periods,
+            regulation_minutes=league_config.regulation_minutes,
+        )
+        away_metrics = _compute_team_game_metrics(
+            team=away_box,
+            opp=home_box,
+            overtime_periods=game.overtime_periods,
+            regulation_minutes=league_config.regulation_minutes,
+        )
+        all_metrics.extend((home_metrics, away_metrics))
+        by_team.setdefault(home_metrics.team_id, []).append(home_metrics)
+        by_team.setdefault(away_metrics.team_id, []).append(away_metrics)
+
+    for rows in by_team.values():
+        rows.sort(key=lambda item: (item.tipoff_utc, item.game_id))
+
+    return all_metrics, by_team
+
+
+class FeatureBuilder:
+    """Strictly causal matchup feature builder isolated to a single league."""
+
+    def __init__(
+        self,
+        *,
+        repository: StatsHistoryRepository,
+        league_config: LeagueConfig,
+    ) -> None:
+        self._repository = repository
+        self._league_config = league_config
+
+    def build_matchup_features(
+        self,
+        *,
+        target: TargetGame,
+        as_of_utc: datetime,
+    ) -> MatchupFeatures:
+        """Compute causal matchup features strictly prior to as_of_utc - 4h."""
+        validated_as_of = validate_as_of_utc(as_of_utc)
+        if target.league_id is not self._league_config.league_id:
+            raise LeagueIsolationError(
+                f"Target game {target.game_id!r} belongs to "
+                f"{target.league_id.value!r}, not {self._league_config.league_id.value!r}"
+            )
+        if validated_as_of > target.tipoff_utc:
+            raise DataLeakageError(
+                f"Cannot project game {target.game_id!r} after tipoff: "
+                f"as_of_utc={format_utc_iso(validated_as_of)} > "
+                f"tipoff_utc={format_utc_iso(target.tipoff_utc)}"
+            )
+
+        data_cutoff_utc = validated_as_of - GAME_COMPLETION_BUFFER
+        games = self._repository.list_completed_games(
+            league_id=self._league_config.league_id,
+            as_of_utc=data_cutoff_utc,
+            season=target.season,
+        )
+        box_scores = self._repository.list_team_box_scores(
+            league_id=self._league_config.league_id,
+            as_of_utc=data_cutoff_utc,
+            season=target.season,
+        )
+
+        all_metrics, by_team = _pair_and_compute_metrics(
+            games=games,
+            box_scores=box_scores,
+            league_config=self._league_config,
+            data_cutoff_utc=data_cutoff_utc,
+        )
+
+        home_rows = by_team.get(target.home_team_id, [])
+        away_rows = by_team.get(target.away_team_id, [])
+
+        home_snapshot = _build_team_snapshot(
+            league_config=self._league_config,
+            team_id=target.home_team_id,
+            team_rows=home_rows,
+            target_tipoff_utc=target.tipoff_utc,
+        )
+        away_snapshot = _build_team_snapshot(
+            league_config=self._league_config,
+            team_id=target.away_team_id,
+            team_rows=away_rows,
+            target_tipoff_utc=target.tipoff_utc,
+        )
+
+        if len(all_metrics) >= LEAGUE_REFERENCE_MIN_TEAM_GAMES:
+            count = float(len(all_metrics))
+            league_ref: LeagueReference | None = LeagueReference(
+                lg_pace=math.fsum(r.pace for r in all_metrics) / count,
+                lg_ortg=math.fsum(r.ortg for r in all_metrics) / count,
+                lg_three_par=math.fsum(r.three_par for r in all_metrics) / count,
+                team_games_used=len(all_metrics),
+            )
+        else:
+            league_ref = None
+
+        reasons: list[MissingReason] = []
+        if not home_snapshot.critical_data_complete:
+            reasons.append(MissingReason.HOME_INSUFFICIENT_GAMES)
+        if not away_snapshot.critical_data_complete:
+            reasons.append(MissingReason.AWAY_INSUFFICIENT_GAMES)
+        if home_snapshot.rest_hours is None:
+            reasons.append(MissingReason.HOME_NO_PREVIOUS_GAME)
+        if away_snapshot.rest_hours is None:
+            reasons.append(MissingReason.AWAY_NO_PREVIOUS_GAME)
+        if league_ref is None:
+            reasons.append(MissingReason.LEAGUE_REFERENCE_UNAVAILABLE)
+
+        return MatchupFeatures(
+            league_id=self._league_config.league_id,
+            game_id=target.game_id,
+            season=target.season,
+            as_of_utc=validated_as_of,
+            data_cutoff_utc=data_cutoff_utc,
+            tipoff_utc=target.tipoff_utc,
+            is_neutral_site=target.is_neutral_site,
+            home=home_snapshot,
+            away=away_snapshot,
+            league_reference=league_ref,
+            critical_data_complete=not reasons,
+            missing_reasons=tuple(reasons),
+        )

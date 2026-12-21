@@ -12,6 +12,7 @@
 | ADR-0002 | Convenciones matemáticas de Core Math | Aceptada | 2026-12-20 | 01 |
 | ADR-0003 | Esquemas y aislamiento de configuración multi-liga | Aceptada | 2026-12-21 | 02 |
 | ADR-0004 | Resiliencia compartida, adaptadores de stats y repositorio temporal | Aceptada | 2026-12-21 | 03 |
+| ADR-0005 | Modelo de proyección causal walk-forward, métricas propias y DGP determinista | Aceptada | 2026-12-21 | 03b |
 
 ---
 
@@ -181,3 +182,39 @@ Las integraciones externas (API-Basketball, NBA Stats, y posteriormente The Odds
 
 #### Verificación
 Casos `E01–E22` y `T01–T06` de `specs/03-stats-adapters.md`, cobertura ≥ 85 % en `backend/adapters/` y `mypy --strict backend/core_math backend/leagues backend/adapters`.
+
+---
+
+## ADR-0005 — Modelo de proyección causal walk-forward, métricas propias y DGP determinista
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 03B)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/03b-projection-model.md`
+
+#### Contexto
+El motor requiere proyectar `(mu, sigma)` para Spread y Total de forma 100 % aislada por liga (NBA 48 min, Euroliga 40 min, NCAAB 40 min), estrictamente causal respecto a `as_of_utc`, optimizando y evaluando reglas de puntuación propias (NLL y CRPS) bajo validación cronológica *walk-forward*, sin llamadas de red, sin librerías pesadas externas (`scikit-learn`) y con verificación reproducible de mejora frente a un baseline ingenuo.
+
+#### Decisión
+1. **Paquete aislado y 100 % offline (`backend/modeling/`):** consume únicamente `LeagueConfig` (Spec 02), `StatsHistoryRepository` (Spec 03) y contratos de `backend.core_math` (Spec 01); declara `"numpy>=1.26,<3.0"` explícitamente en `pyproject.toml`. Prohibidos red, reloj de pared (`datetime.now`), aleatoriedad y cualquier esquema de validación no cronológico (`KFold`, `train_test_split`).
+2. **Causalidad reforzada con buffer de finalización (`GAME_COMPLETION_BUFFER = 4 h`):** `FeatureBuilder` exige `as_of_utc <= target.tipoff_utc` y consulta exclusivamente partidos `FINAL` de `target.season` (*season-to-date*) con `tipoff_utc < as_of_utc - 4 h`, evitando filtrar resultados de partidos iniciados antes de `as_of_utc` pero aún no concluidos. Si falta `min_games_played` o `LeagueReference` (`>= 20` team-games), emite `critical_data_complete = False` sin inventar proyecciones (conectando con `CircuitBreaker.MISSING_CRITICAL_DATA`).
+3. **Features con decaimiento temporal y calendario:** Four Factors ofensivos/defensivos, `Pace`, `ORtg`, `DRtg` normalizados por `regulation_minutes + 5 * overtime_periods` y `3PAr` agregados con pesos exponenciales `w_k = 0.5**(k / (N_W / 2))`; fatiga con `B2B < 30.0 h`, `3-in-4` (`>= 2` juegos previos en `<= 78 h`) y descanso continuo acotado a `96.0 h` (`4.0` días).
+4. **Arquitectura paramétrica por liga:** media `mu` mediante regresión ridge determinista en forma cerrada (`numpy.linalg.solve`, `ridge_alpha = 1.0`, Spread sin intercepto con indicador `h` para antisimetría exacta en sede neutral; Total con intercepto no penalizado) y escala `sigma` log-lineal heterocedástica en `3PAr` y `pace` estimada por MLE (`L-BFGS-B`, `z_clip = 3.0`, `sigma_theta_bound = 0.5`), respetando D2 (`sigma` como parámetro de escala y `df` fijo del YAML en `STUDENT_T`). Emite `model_version` con hash SHA-256 canónico y `features_json` determinista.
+5. **Métricas propias y walk-forward expansivo:** NLL continua y CRPS en forma cerrada (Normal y Student-t vía `scipy` en `metrics.py`, verificados contra cuadratura numérica y contra `line_probabilities` en `T06`). Validación *walk-forward* expansiva (`min_train_games = 80`, `test_block_games = 20`) exigiendo `nll_improvement > 0` y `crps_improvement > 0` frente al baseline MLE constante en Spread y Total para las 3 ligas sobre un dataset sintético determinista con SHA-256 verificado en `tests/fixtures/modeling/`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Filtrar solo `tipoff_utc < as_of_utc` sin buffer de 4 h | Usa partidos recién empezados | Fuga temporal real: a mitad de un partido su box score final aún no existe | Viola espíritu de Constitución §0 y §2 |
+| Introducir `scikit-learn` / `pandas` | APIs conocidas | Peso extra, stubs parciales bajo `mypy --strict`, superficie de `KFold`/`train_test_split` | Ridge cerrado en `numpy` + `scipy.optimize` es exacto y tipado |
+| Intercepto libre en Spread | Implementación uniforme con Total | Rompe antisimetría en sede neutral (`mu(A,B) != -mu(B,A)`) | Incoherencia estructural en canchas neutrales (NCAAB/Final Four) |
+| Reabrir Spec 01 para exponer `pdf`/`crps` | Centraliza `scipy.stats` | Rompe inmutabilidad de Spec 01 ya cerrada | Innecesario; `T06` verifica coherencia cruzada D2 |
+
+#### Consecuencias
+- **Positivas:** cero fuga temporal incluso intrajornada, antisimetría garantizada en Spread neutral, reproducibilidad exacta byte a byte (`model_version` y fixtures SHA-256) y ejecución rápida offline.
+- **Negativas / costes:** las primeras jornadas de temporada quedan con `critical_data_complete = False` hasta alcanzar `min_games_played` y `20` team-games de referencia.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E22` y `T01–T10` de `specs/03b-projection-model.md`, cobertura ≥ 90 % (líneas y ramas) en `backend/modeling/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling`.

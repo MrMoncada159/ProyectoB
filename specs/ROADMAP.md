@@ -19,7 +19,7 @@
 | 01 | `01-core-math.md` | [x] Completada | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
 | 02 | `02-league-schemas.md` | [x] Completada | 01 | ≥ 90 % |
 | 03 | `03-stats-adapters.md` | [x] Completada | 02 | ≥ 85 % |
-| 03b | `03b-projection-model.md` | [ ] Pendiente | 01, 02, 03 | ≥ 90 % |
+| 03b | `03b-projection-model.md` | [x] Completada | 01, 02, 03 | ≥ 90 % |
 | 04 | `04-odds-client.md` | [ ] Pendiente | 01, 02, 03 | ≥ 85 % |
 | 05 | `05-gemini-context.md` | [ ] Pendiente | 02, 03 | ≥ 85 % |
 | 06 | `06-paper-trading.md` | [ ] Pendiente | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
@@ -68,7 +68,7 @@
   - Una respuesta cacheada sin `fetched_at_utc` o `ttl_seconds`, o una clave API aparece en logs.
 
 ## 03b — Projection Model (`specs/03b-projection-model.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 116 passed, 92.19 % `backend/modeling`, 93.03 % `backend/adapters`, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde)
 - **Objetivo exacto:** ingeniería de features estrictamente causal (`as_of_utc: datetime` tz-aware UTC obligatorio) y modelos independientes de proyección `(mu, sigma)` para Spread y Total por liga (NBA 48 min, Euroliga 40 min, NCAAB 40 min), entrenados y calibrados exclusivamente con validación cronológica *walk-forward* optimizando NLL / CRPS (Constitución §2), emitiendo `model_version` y `features` auditables.
 - **Dependencias:** 01 (distribuciones Normal y Student-t para NLL/CRPS), 02 (`LeagueConfig`, ventanas y `max_sigma_league`), 03 (repositorio histórico con guardia `as_of_utc`).
 - **Cobertura mínima:** ≥ 90 %.
