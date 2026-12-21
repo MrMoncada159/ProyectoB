@@ -1,0 +1,32 @@
+{
+  "ncaa-g1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"Neutral-site matchup shows no reported injuries or disciplinary absences.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "ncaa-g-future": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Freshman Guard\",\"team_side\":\"away\",\"status\":\"questionable\",\"impact_note\":\"Monitoring minor shoulder soreness during warmups.\"}],\"load_management_risk\":\"low\",\"red_flags\":[\"Warmup injury check pending\"],\"qualitative_flag\":\"caution\",\"summary\":\"One rotation guard questionable before neutral-site tipoff; manual review suggested.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

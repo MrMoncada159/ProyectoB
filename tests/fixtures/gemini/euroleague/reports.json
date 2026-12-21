@@ -1,0 +1,32 @@
+{
+  "el-g1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Reserve Center\",\"team_side\":\"home\",\"status\":\"available\",\"impact_note\":\"Returned to full team practice earlier this week.\"}],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"Full projected EuroLeague rosters available with standard rest cycle.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "el-g-future": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Primary Ballhandler\",\"team_side\":\"home\",\"status\":\"out\",\"impact_note\":\"Ruled out late due to ankle sprain sustained in practice.\"},{\"player_name\":\"Starting Center\",\"team_side\":\"home\",\"status\":\"doubtful\",\"impact_note\":\"Unlikely to play under travel recovery restriction.\"}],\"load_management_risk\":\"high\",\"red_flags\":[\"Two core starters ruled out or doubtful on home side\",\"Confirmed acute rotation disruption\"],\"qualitative_flag\":\"block\",\"summary\":\"Severe late roster disruption invalidates pre-game qualitative clearance.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

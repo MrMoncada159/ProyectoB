@@ -21,7 +21,7 @@
 | 03 | `03-stats-adapters.md` | [x] Completada | 02 | ≥ 85 % |
 | 03b | `03b-projection-model.md` | [x] Completada | 01, 02, 03 | ≥ 90 % |
 | 04 | `04-odds-client.md` | [x] Completada | 01, 02, 03 | ≥ 85 % |
-| 05 | `05-gemini-context.md` | [ ] Pendiente | 02, 03 | ≥ 85 % |
+| 05 | `05-gemini-context.md` | [x] Completada | 02, 03 | ≥ 85 % |
 | 06 | `06-paper-trading.md` | [ ] Pendiente | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
 | 07 | `07-frontend-ui.md` | [ ] Pendiente | 06 | ≥ 80 % |
 
@@ -94,7 +94,7 @@
   - El servidor FastAPI cae ante 429/5xx simulados.
 
 ## 05 — Gemini Context (`specs/05-gemini-context.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 140 passed, 99.44 % `backend/gemini`, 97.64 % `backend/odds`, 92.19 % `backend/modeling`, 93.08 % `backend/adapters`, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde en 44 archivos)
 - **Objetivo exacto:** cliente Gemini como auditor cualitativo (lesiones, load management, noticias, alineaciones) con Structured Outputs validados contra `GeminiContextReport`; mapeo a veredicto con fail-safe a `REVISION_MANUAL`; Hard Cap `DAILY_GEMINI_API_LIMIT` (30); proveedor mock con fixtures.
 - **Dependencias:** 02, 03.
 - **Cobertura mínima:** ≥ 85 %.

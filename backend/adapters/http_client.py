@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field
@@ -128,18 +129,64 @@ class ResilientHttpClient:
         ttl_seconds: int,
     ) -> RawHttpResult:
         """Perform a cached, budget-enforced, retried HTTP GET expecting a JSON body."""
+        raw_params: Mapping[str, str | int] = {} if params is None else params
+        return self._request_json(
+            method="GET",
+            endpoint=endpoint,
+            params=raw_params,
+            headers=headers,
+            json_body=None,
+            cache_identity=raw_params,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def post_json(
+        self,
+        *,
+        endpoint: str,
+        json_body: Mapping[str, object],
+        headers: Mapping[str, str] | None = None,
+        cache_identity: Mapping[str, str | int],
+        ttl_seconds: int,
+    ) -> RawHttpResult:
+        """Perform a cached, budget-enforced, retried HTTP POST expecting a JSON body."""
+        post_identity: dict[str, str | int] = {
+            **dict(cache_identity),
+            "http_method": "POST",
+        }
+        return self._request_json(
+            method="POST",
+            endpoint=endpoint,
+            params=None,
+            headers=headers,
+            json_body=json_body,
+            cache_identity=post_identity,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def _request_json(
+        self,
+        *,
+        method: Literal["GET", "POST"],
+        endpoint: str,
+        params: Mapping[str, str | int] | None,
+        headers: Mapping[str, str] | None,
+        json_body: Mapping[str, object] | None,
+        cache_identity: Mapping[str, str | int],
+        ttl_seconds: int,
+    ) -> RawHttpResult:
         if ttl_seconds <= 0:
             raise AdapterValidationError(f"ttl_seconds must be > 0, got {ttl_seconds}")
 
         raw_params: Mapping[str, str | int] = {} if params is None else params
         request_headers: Mapping[str, str] = {} if headers is None else headers
         sanitized_endpoint = self._redactor.sanitize(endpoint)
-        sanitized_params = _sanitize_params(raw_params, self._redactor)
+        sanitized_identity = _sanitize_params(cache_identity, self._redactor)
 
         cache_key, params_canonical = self._cache_store.build_cache_key(
             provider=self._provider,
             sanitized_endpoint=sanitized_endpoint,
-            sanitized_params=sanitized_params,
+            sanitized_params=sanitized_identity,
         )
 
         now = validate_as_of_utc(self._clock_fn())
@@ -186,11 +233,18 @@ class ResilientHttpClient:
 
                 retryable = False
                 try:
-                    response = client.get(
-                        endpoint,
-                        params=dict(raw_params),
-                        headers=dict(request_headers),
-                    )
+                    if method == "GET":
+                        response = client.get(
+                            endpoint,
+                            params=dict(raw_params),
+                            headers=dict(request_headers),
+                        )
+                    else:
+                        response = client.post(
+                            endpoint,
+                            json=dict(json_body) if json_body is not None else {},
+                            headers=dict(request_headers),
+                        )
                 except httpx.TimeoutException as exc:
                     self._cache_store.finalize_api_call(
                         usage_id=usage_id,

@@ -14,6 +14,7 @@
 | ADR-0004 | Resiliencia compartida, adaptadores de stats y repositorio temporal | Aceptada | 2026-12-21 | 03 |
 | ADR-0005 | Modelo de proyección causal walk-forward, métricas propias y DGP determinista | Aceptada | 2026-12-21 | 03b |
 | ADR-0006 | Cliente de cuotas The Odds API v4, de-vigging, emparejamiento determinista y snapshots CLV | Aceptada | 2026-12-21 | 04 |
+| ADR-0007 | Auditor cualitativo Gemini REST v1beta sobre ResilientHttpClient.post_json y veredicto Fail-Safe | Aceptada | 2026-12-21 | 05 |
 
 ---
 
@@ -255,3 +256,38 @@ El motor necesita ingerir mercados `spreads`, `totals`, `alternate_spreads` y `a
 
 #### Verificación
 Casos `E01–E24` y `T01–T08` de `specs/04-odds-client.md`, cobertura ≥ 85 % (líneas y ramas) en `backend/odds/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling backend/odds`.
+
+---
+
+## ADR-0007 — Auditor cualitativo Gemini REST v1beta sobre `ResilientHttpClient.post_json` y veredicto Fail-Safe
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 05)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/05-gemini-context.md`
+
+#### Contexto
+El motor necesita auditar contexto cualitativo (reportes de lesiones, *load management*, noticias y capturas opcionales de alineaciones) usando Gemini API sin vulnerar la separación matemática (Constitución §3), sin exponer `GEMINI_API_KEY`, respetando el Hard Cap `DAILY_GEMINI_API_LIMIT=30` (Constitución §4) y sin duplicar infraestructura HTTP ni sumar dependencias de SDK externos.
+
+#### Decisión
+1. **Extensión aditiva `ResilientHttpClient.post_json(...)` (Q1) y cero SDK externo (Q7):** se extrae un helper interno `_request_json(...)` compartido con `get_json(...)` en `backend/adapters/http_client.py` (sin alterar la firma ni el comportamiento de `get_json`) para consumir `POST /v1beta/models/{model}:generateContent` directamente vía `httpx` sobre `ResilientHttpClient` (`ExternalProvider.GEMINI_API`, `DAILY_GEMINI_API_LIMIT=30`, `timeout <= 10s`, máx. `2` reintentos, caché SQLite con `fetched_at_utc` y `ttl_seconds`, `SecretRedactor` + `SecretRedactingFilter` en `"backend.gemini"`). Cero dependencias nuevas en `pyproject.toml`.
+2. **Autenticación blindada y modelo validado (Q2):** `GEMINI_API_KEY` viaja exclusivamente en la cabecera `x-goog-api-key` (nunca en URL, query params, prompts, `cache_identity`, logs, SQLite ni excepciones). Modelo por defecto `DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"`, validado contra `^[a-zA-Z0-9._-]+$`.
+3. **Structured Outputs multimodales y cortafuegos cuantitativo (Q4, Q5):** `GeminiAuditRequest` y `GeminiContextReport` son contratos Pydantic v2 `STRICT` (`extra="forbid"`) sin ningún campo ni dependencia cuantitativa (cuotas, probabilidades, líneas, `EV%`, `stake`). Se aceptan imágenes opcionales `image/png`, `image/jpeg` o `image/webp` (`1 <= len <= 4_194_304` bytes) verificando *magic bytes*, y la caché usa SHA-256 sin almacenar blobs base64. Se exige `finishReason == "STOP"`, rechazo de `NaN`/`Inf` y se invalida `qualitative_flag="clear"` si existen `red_flags` o `load_management_risk="high"`.
+4. **Guardia de invocación y máquina de estados Fail-Safe (Q3, Q6):** se lanza `GeminiInvocationBlockedError` (`0` llamadas/escrituras) si `math_passed=False` y `manual_override=False`; con `manual_override=True` se audita solo para inspección humana manteniendo `DESCARTAR`. En `resolve_signal_verdict`: `BLOCK → DESCARTAR`, `CAUTION → REVISION_MANUAL`, `CLEAR → APROBAR` únicamente con datos frescos y sin bloqueo. Cualquier fallo (`429`/`5xx`/`4xx`, timeout, JSON corrupto, violación de esquema, caché *stale* o Hard Cap en llamada nº 31) degrada limpiamente a `REVISION_MANUAL` (o `DESCARTAR` si `math_passed=False`), nunca a `APROBAR`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Instalar SDK `google-genai` | Wrappers oficiales de alto nivel | Añade dependencia pesada y dificulta pasar por `ResilientHttpClient`/caché SQLite/Hard Cap | Duplica cliente HTTP e incumple Q7 |
+| Cliente HTTP paralelo en `backend/gemini/` | No toca `backend/adapters/http_client.py` | Duplica lógica de caché, Hard Cap, backoff y redacción | Riesgo de divergencia en seguridad y costos |
+| Permitir `APROBAR` con caché *stale* bajo Hard Cap | Más señales aprobadas | Aprueba señales con contexto potencialmente desactualizado | Viola Constitución §0 y §3 |
+| Mapear `BLOCK` a `REVISION_MANUAL` | Deja toda decisión al humano | Suaviza una bandera explícita de bloqueo cualitativo | Constitución §0: preferible descartar ante riesgo claro |
+
+#### Consecuencias
+- **Positivas:** cero dependencias nuevas, reutilización total del blindaje de Spec 03, garantía estructural de que ningún fallo ni campo cuantitativo inyectado produce `APROBAR`, y desarrollo costo \$0 con `MockGeminiClient`.
+- **Negativas / costes:** una respuesta cacheada expirada o bajo Hard Cap exige revisión humana aunque el reporte previo dijera `CLEAR`; el límite de imagen es `4 MiB`.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E22` y `T01–T08` de `specs/05-gemini-context.md`, cobertura ≥ 85 % (líneas y ramas) en `backend/gemini/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling backend/odds backend/gemini`.

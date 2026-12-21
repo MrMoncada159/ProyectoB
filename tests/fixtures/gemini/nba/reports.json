@@ -1,0 +1,32 @@
+{
+  "nba-g1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Backup Guard\",\"team_side\":\"away\",\"status\":\"probable\",\"impact_note\":\"Cleared for normal bench rotation minutes.\"}],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"No unexpected rotation absences or rest advisories reported prior to tipoff.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "nba-g-future": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Starting Forward\",\"team_side\":\"home\",\"status\":\"questionable\",\"impact_note\":\"Game-time decision after morning shootaround tightness.\"}],\"load_management_risk\":\"medium\",\"red_flags\":[\"Starter status undecided ahead of tipoff\"],\"qualitative_flag\":\"caution\",\"summary\":\"Key wing listed as questionable; manual lineup verification recommended.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
