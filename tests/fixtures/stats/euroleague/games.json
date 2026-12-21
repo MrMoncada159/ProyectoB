@@ -1,0 +1,34 @@
+[
+  {
+    "league_id": "euroleague",
+    "game_id": "el-g1",
+    "season": "2026-2027",
+    "tipoff_utc": "2026-11-11T19:00:00.000000Z",
+    "status": "final",
+    "home_team_id": "RMA",
+    "home_team_name": "Real Madrid",
+    "away_team_id": "BAR",
+    "away_team_name": "FC Barcelona",
+    "is_neutral_site": false,
+    "home_score": 84,
+    "away_score": 79,
+    "overtime_periods": 0,
+    "updated_at_utc": "2026-11-11T21:15:00.000000Z"
+  },
+  {
+    "league_id": "euroleague",
+    "game_id": "el-g-future",
+    "season": "2026-2027",
+    "tipoff_utc": "2026-11-22T19:30:00.000000Z",
+    "status": "final",
+    "home_team_id": "OLY",
+    "home_team_name": "Olympiacos",
+    "away_team_id": "FEN",
+    "away_team_name": "Fenerbahce",
+    "is_neutral_site": false,
+    "home_score": 81,
+    "away_score": 76,
+    "overtime_periods": 0,
+    "updated_at_utc": "2026-11-22T21:40:00.000000Z"
+  }
+]

@@ -1,0 +1,33 @@
+{
+  "resource": "boxscoretraditionalv2",
+  "resultSets": [
+    {
+      "name": "TeamStats",
+      "headers": [
+        "TIPOFF_UTC",
+        "TEAM_ID",
+        "OPPONENT_TEAM_ID",
+        "IS_HOME",
+        "PTS",
+        "FGM",
+        "FGA",
+        "FG3M",
+        "FG3A",
+        "FTM",
+        "FTA",
+        "OREB",
+        "DREB",
+        "REB",
+        "AST",
+        "STL",
+        "BLK",
+        "TO",
+        "PF"
+      ],
+      "rowSet": [
+        ["2026-11-12T00:30:00Z", "BOS", "LAL", true, 114, 42, 86, 14, 36, 16, 20, 10, 34, 44, 26, 8, 5, 12, 19],
+        ["2026-11-12T00:30:00Z", "LAL", "BOS", false, 108, 40, 88, 11, 32, 17, 22, 11, 31, 42, 24, 7, 4, 14, 18]
+      ]
+    }
+  ]
+}

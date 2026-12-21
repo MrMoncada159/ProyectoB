@@ -18,7 +18,7 @@
 |---|---|---|---|---|
 | 01 | `01-core-math.md` | [x] Completada | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
 | 02 | `02-league-schemas.md` | [x] Completada | 01 | ≥ 90 % |
-| 03 | `03-stats-adapters.md` | [ ] Pendiente | 02 | ≥ 85 % |
+| 03 | `03-stats-adapters.md` | [x] Completada | 02 | ≥ 85 % |
 | 03b | `03b-projection-model.md` | [ ] Pendiente | 01, 02, 03 | ≥ 90 % |
 | 04 | `04-odds-client.md` | [ ] Pendiente | 01, 02, 03 | ≥ 85 % |
 | 05 | `05-gemini-context.md` | [ ] Pendiente | 02, 03 | ≥ 85 % |
@@ -52,10 +52,10 @@
   - Cargar una liga inexistente no lanza error explícito.
 
 ## 03 — Stats Adapters (`specs/03-stats-adapters.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 101 passed, 93.03 % `backend/adapters`, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde)
 - **Objetivo exacto:**
   - **A. Infra compartida de resiliencia:** caché SQLite con `fetched_at_utc` y `ttl_seconds`; tabla `api_usage_log` con Hard Cap diario por proveedor (día UTC) comprobado antes de cada llamada; cliente HTTP base con timeout 10 s y máximo 2 reintentos con backoff exponencial ante 429/5xx.
-  - **B. Adaptador API-Basketball:** proveedor real + proveedor mock determinista con fixtures reales en `tests/fixtures/`; partidos y box scores por liga. Propondrá la variable `DAILY_API_BASKETBALL_LIMIT` (requiere aprobación).
+  - **B. Adaptadores de estadísticas (`API-Basketball` + `NBA_API`):** proveedor real `ApiBasketballStatsAdapter` (`DAILY_API_BASKETBALL_LIMIT=80` aprobado), `NbaStatsHttpAdapter` concreto (exclusivo `LeagueId.NBA`, tope default 80/día UTC) y proveedor mock determinista con fixtures reales en `tests/fixtures/`; partidos y box scores por liga.
   - **C. Repositorio histórico con guardia temporal:** toda consulta recibe `as_of_utc: datetime` obligatorio (tz-aware UTC) y lanza `DataLeakageError` ante cualquier registro con `timestamp >= as_of_utc`.
 - **Dependencias:** 02 (config por liga).
 - **Cobertura mínima:** ≥ 85 %.
@@ -136,6 +136,6 @@
 | ID | Riesgo / hueco | Propuesta | Decide |
 |---|---|---|---|
 | R1 | El modelo de proyección (μ, σ) no tiene spec propia entre las 7 | Resuelto (2026-12-20): separado en `specs/03b-projection-model.md` | Usuario |
-| R2 | API-Basketball no tiene Hard Cap en `.env.example` | 03 propondrá `DAILY_API_BASKETBALL_LIMIT` | Usuario (en 03) |
+| R2 | API-Basketball no tiene Hard Cap en `.env.example` | Resuelto (2026-12-21): aprobado `DAILY_API_BASKETBALL_LIMIT=80` en Spec 03 | Usuario |
 | R3 | Stack del frontend sin definir | ADR dentro de 07 | Usuario (en 07) |
 | R4 | El directorio no es un repositorio git | Resuelto (2026-12-20): `git init` + commit inicial de documentación | Usuario |

@@ -1,0 +1,34 @@
+{
+  "response": [
+    {
+      "team": {"id": "BOS", "opponent_id": "LAL"},
+      "game": {"date": "2026-11-12T00:30:00+00:00"},
+      "is_home": true,
+      "points": 114,
+      "field_goals": {"total": 42, "attempts": 86},
+      "threepoint_goals": {"total": 14, "attempts": 36},
+      "freethrows_goals": {"total": 16, "attempts": 20},
+      "rebounds": {"offence": 10, "defense": 34, "total": 44},
+      "assists": 26,
+      "steals": 8,
+      "blocks": 5,
+      "turnovers": 12,
+      "personal_fouls": 19
+    },
+    {
+      "team": {"id": "LAL", "opponent_id": "BOS"},
+      "game": {"date": "2026-11-12T00:30:00+00:00"},
+      "is_home": false,
+      "points": 108,
+      "field_goals": {"total": 40, "attempts": 88},
+      "threepoint_goals": {"total": 11, "attempts": 32},
+      "freethrows_goals": {"total": 17, "attempts": 22},
+      "rebounds": {"offence": 11, "defense": 31, "total": 42},
+      "assists": 24,
+      "steals": 7,
+      "blocks": 4,
+      "turnovers": 14,
+      "personal_fouls": 18
+    }
+  ]
+}

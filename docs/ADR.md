@@ -11,6 +11,7 @@
 | ADR-0001 | Adopción de la Constitución y del flujo SDD | Aceptada | 2026-12-20 | — |
 | ADR-0002 | Convenciones matemáticas de Core Math | Aceptada | 2026-12-20 | 01 |
 | ADR-0003 | Esquemas y aislamiento de configuración multi-liga | Aceptada | 2026-12-21 | 02 |
+| ADR-0004 | Resiliencia compartida, adaptadores de stats y repositorio temporal | Aceptada | 2026-12-21 | 03 |
 
 ---
 
@@ -144,3 +145,39 @@ NBA (48 min), Euroliga (40 min) y NCAAB (40 min) requieren configuraciones indep
 
 #### Verificación
 Casos `T01–T08` y `E01–E26` de `specs/02-league-schemas.md`, más `mypy --strict backend/core_math backend/leagues`.
+
+---
+
+## ADR-0004 — Resiliencia compartida, adaptadores de stats y repositorio temporal
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 03)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/03-stats-adapters.md`
+
+#### Contexto
+Las integraciones externas (API-Basketball, NBA Stats, y posteriormente The Odds API y Gemini) requieren control estricto de presupuesto diario, caché con TTL, reintentos acotados, protección absoluta de secretos y una barrera anti-*data-leakage* (`as_of_utc`) reutilizable entre Specs 03, 03b, 04 y 05.
+
+#### Decisión
+1. **Persistencia SQLite WAL y presupuesto atómico:** base de datos por defecto en `data/engine.db` con `PRAGMA journal_mode = WAL` y `PRAGMA foreign_keys = ON` (cubierta en `.gitignore` por `data/*.db`, `data/*.db-journal`, `data/*.db-wal` y `data/*.db-shm`); cierre explícito en `finally:` en toda operación. Las tablas `http_response_cache` y `api_usage_log` se operan mediante reserva atómica `BEGIN IMMEDIATE` antes de cada intento físico de red (incluidos reintentos), con `DAILY_API_BASKETBALL_LIMIT=80` (cierre de R2) y `DAILY_NBA_API_LIMIT=80`.
+2. **Cliente HTTP y redacción anti-fuga:** `ResilientHttpClient` sobre `httpx.Client` con límites duros `timeout_seconds <= 10.0` y `max_retries <= 2` (backoff exponencial solo en `429`/`5xx`/transitorios). `SecretRedactor` + `SecretRedactingFilter` limpian literales, query params y cabeceras sensibles; todo fallo de transporte se relanza como `raise ExternalAPIError(...) from None` para impedir trazas con URLs crudas.
+3. **Configuración segura sin mutación global:** `EnvSettings` con `pydantic.SecretStr`, `mock_mode=True` por defecto y parser propio de `.env` (prohibido `dotenv.load_dotenv()`). Prohibido el fallback silencioso a mock cuando `MOCK_MODE=false`.
+4. **Adaptadores concretos y descarte individual en listados:** `ApiBasketballStatsAdapter` (`nba`, `euroleague`, `ncaab`), `NbaStatsHttpAdapter` concreto (exclusivo `LeagueId.NBA`, cero stubs/`NotImplementedError`) y `MockStatsAdapter` desde `tests/fixtures/stats/`. En listados `fetch_games`, un registro upstream corrupto se descarta individualmente emitiendo `WarningCode.MALFORMED_UPSTREAM_RECORD` (sin aprobar datos rotos ni tumbar el lote); en `fetch_game_box_scores(game_id)` se falla cerrado con `AdapterValidationError`.
+5. **Repositorio temporal con doble cerrojo:** `StatsHistoryRepository` almacena timestamps en formato canónico UTC fijo de 27 caracteres (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), exige `as_of_utc` tz-aware UTC estricto (`InvalidAsOfUtcError`), aísla por clave primaria compuesta con `league_id` (`LeagueIsolationError`), filtra `tipoff_utc < as_of_utc` en SQL y re-verifica cada fila en Python lanzando `DataLeakageError`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Dejar `NBA_API` como stub con `NotImplementedError` | Menos código inicial | Viola Constitución §1 ("cero código flojo") | Prohibido por Constitución §1 |
+| Abortar todo el lote ante un partido `FINAL` corrupto | Simple | Un partido anómalo bloquea toda la jornada sana | Contrario al principio rector §0 |
+| `dotenv.load_dotenv()` global | Comodidad | Muta `os.environ` y contamina tests | Dificulta aislamiento determinista |
+| Validar Hard Cap solo antes del 1.er intento | Menos queries | Los reintentos `503` pueden rebasar el presupuesto diario | Viola garantía dura de Hard Cap (§4) |
+
+#### Consecuencias
+- **Positivas:** infraestructura única reutilizable en Specs 04 y 05, cero fuga de claves, aislamiento estricto por liga y garantía anti-leakage doble (SQL + Python).
+- **Negativas / costes:** mayor disciplina en gestión de conexiones SQLite (cierre en `finally:`) y fixtures estructurados para 3 ligas.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E22` y `T01–T06` de `specs/03-stats-adapters.md`, cobertura ≥ 85 % en `backend/adapters/` y `mypy --strict backend/core_math backend/leagues backend/adapters`.

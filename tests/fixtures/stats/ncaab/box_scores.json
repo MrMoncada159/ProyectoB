@@ -1,0 +1,50 @@
+{
+  "ncaa-g1": [
+    {
+      "league_id": "ncaab",
+      "game_id": "ncaa-g1",
+      "tipoff_utc": "2026-11-10T23:00:00.000000Z",
+      "team_id": "DUKE",
+      "opponent_team_id": "KU",
+      "is_home": true,
+      "points": 76,
+      "fgm": 26,
+      "fga": 58,
+      "fg3m": 9,
+      "fg3a": 23,
+      "ftm": 15,
+      "fta": 20,
+      "orb": 10,
+      "drb": 25,
+      "reb": 35,
+      "assists": 16,
+      "steals": 8,
+      "blocks": 4,
+      "turnovers": 12,
+      "personal_fouls": 16
+    },
+    {
+      "league_id": "ncaab",
+      "game_id": "ncaa-g1",
+      "tipoff_utc": "2026-11-10T23:00:00.000000Z",
+      "team_id": "KU",
+      "opponent_team_id": "DUKE",
+      "is_home": false,
+      "points": 71,
+      "fgm": 25,
+      "fga": 60,
+      "fg3m": 7,
+      "fg3a": 20,
+      "ftm": 14,
+      "fta": 18,
+      "orb": 11,
+      "drb": 23,
+      "reb": 34,
+      "assists": 14,
+      "steals": 6,
+      "blocks": 3,
+      "turnovers": 14,
+      "personal_fouls": 19
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "resource": "leaguegamefinder",
+  "resultSets": [
+    {
+      "name": "LeagueGameFinderResults",
+      "headers": [
+        "GAME_ID",
+        "TIPOFF_UTC",
+        "STATUS",
+        "HOME_TEAM_ID",
+        "HOME_TEAM_NAME",
+        "AWAY_TEAM_ID",
+        "AWAY_TEAM_NAME",
+        "IS_NEUTRAL_SITE",
+        "HOME_PTS",
+        "AWAY_PTS",
+        "OT_PERIODS"
+      ],
+      "rowSet": [
+        [
+          "0022600101",
+          "2026-11-12T00:30:00Z",
+          "final",
+          "BOS",
+          "Boston Celtics",
+          "LAL",
+          "Los Angeles Lakers",
+          false,
+          114,
+          108,
+          0
+        ]
+      ]
+    }
+  ]
+}

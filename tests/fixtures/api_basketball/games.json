@@ -1,0 +1,46 @@
+{
+  "response": [
+    {
+      "id": 1001,
+      "date": "2026-11-12T00:30:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": "BOS", "name": "Boston Celtics"},
+        "away": {"id": "LAL", "name": "Los Angeles Lakers"}
+      },
+      "scores": {
+        "home": {"total": 114, "over_time": null},
+        "away": {"total": 108, "over_time": null}
+      },
+      "is_neutral_site": false
+    },
+    {
+      "id": 1002,
+      "date": "2026-11-13T01:00:00+00:00",
+      "status": {"short": "AOT"},
+      "teams": {
+        "home": {"id": "LAL", "name": "Los Angeles Lakers"},
+        "away": {"id": "BOS", "name": "Boston Celtics"}
+      },
+      "scores": {
+        "home": {"total": 121, "over_time": 11},
+        "away": {"total": 118, "over_time": 8}
+      },
+      "is_neutral_site": false
+    },
+    {
+      "id": 1003,
+      "date": "2026-11-15T02:00:00+00:00",
+      "status": {"short": "NS"},
+      "teams": {
+        "home": {"id": "GSW", "name": "Golden State Warriors"},
+        "away": {"id": "DEN", "name": "Denver Nuggets"}
+      },
+      "scores": {
+        "home": {"total": null, "over_time": null},
+        "away": {"total": null, "over_time": null}
+      },
+      "is_neutral_site": false
+    }
+  ]
+}
