@@ -1,0 +1,31 @@
+# Secretos (Constitución §4)
+.env
+.env.*
+!.env.example
+
+# Datos locales / SQLite
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+
+# Frontend
+node_modules/
+
+# SO / Office
+.DS_Store
+Thumbs.db
+~$*

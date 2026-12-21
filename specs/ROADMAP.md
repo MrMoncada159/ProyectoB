@@ -1,0 +1,141 @@
+# ROADMAP — Basketball Value Engine (SDD)
+
+> Fuente de verdad del avance. Regido por `constitution.md`. **Una sola spec activa a la vez.**
+> Estados: `[ ] Pendiente` · `[~] En curso` · `[x] Completada` (solo con el DoD de la Constitución §1 cumplido y evidencia de comandos reales).
+
+## Reglas globales de bloqueo (aplican a todas las specs)
+
+1. **Puertas de aprobación:** Spec → Plan → Tasks → Implementación + Tests. Cada paso exige la frase explícita del usuario: `APROBADA SPEC 0X`, `APROBADO PLAN 0X`, `APROBADAS TASKS 0X`.
+2. **Secuencialidad:** la spec N+1 no se abre mientras la spec N no esté `[x] Completada`.
+3. **DoD común:** `pytest` 100 % verde sin warnings críticos · cobertura mínima de la tabla · `mypy --strict` sin errores sobre el código de la spec · contratos Pydantic v2 · resumen de verificación con comandos y salidas reales.
+4. **Kill switch universal:** si un test falla dos iteraciones seguidas por la misma causa, o arreglarlo exige cambiar un contrato, se DETIENE el trabajo y se pide al usuario enmendar la spec. Prohibido debilitar, comentar o modificar tests.
+5. **Higiene:** cero `TODO`, `FIXME`, `pass` de relleno, `NotImplementedError`, `except: pass`, y cero datos simulados ocultos con `MOCK_MODE=false`.
+6. **Costo $0 en tests:** la suite corre con `MOCK_MODE=true` y sockets bloqueados; un test que toca red real es un fallo.
+
+## Resumen
+
+| # | Spec | Estado | Depende de | Cobertura mínima |
+|---|---|---|---|---|
+| 01 | `01-core-math.md` | [~] Spec aprobada (Plan/Tasks en revisión) | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
+| 02 | `02-league-schemas.md` | [ ] Pendiente | 01 | ≥ 90 % |
+| 03 | `03-stats-adapters.md` | [ ] Pendiente | 02 | ≥ 85 % |
+| 03b | `03b-projection-model.md` | [ ] Pendiente | 01, 02, 03 | ≥ 90 % |
+| 04 | `04-odds-client.md` | [ ] Pendiente | 01, 02, 03 | ≥ 85 % |
+| 05 | `05-gemini-context.md` | [ ] Pendiente | 02, 03 | ≥ 85 % |
+| 06 | `06-paper-trading.md` | [ ] Pendiente | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
+| 07 | `07-frontend-ui.md` | [ ] Pendiente | 06 | ≥ 80 % |
+
+---
+
+## 01 — Core Math (`specs/01-core-math.md`)
+- **Estado:** [~] Spec aprobada (Plan/Tasks en revisión)
+- **Objetivo exacto:** biblioteca pura y determinista en `backend/core_math/`: de-vigging proporcional y Power; probabilidades `p_win / p_half_win / p_push / p_half_loss / p_loss` para Spread y Total con Normal y Student-t en líneas medias, enteras y cuartos; cuota justa; EV%; Kelly exacto, fraccional 0.25×, tope 2 % por apuesta y 6 % por jornada, con 5 cortacircuitos.
+- **Dependencias:** ninguna (cero APIs, cero BD, cero reloj).
+- **Cobertura mínima:** ≥ 95 % líneas y ramas en `backend/core_math/`.
+- **Criterios de fallo / bloqueo (impiden abrir 02):**
+  - Cualquier caso numérico T01–T12 difiere del valor esperado en más de `1e-9`.
+  - Falla cualquier test de invariantes (suma de probabilidades, simetría, complementariedad, linealidad de cuartos, identidad del EV).
+  - Cobertura < 95 % (líneas o ramas).
+  - El test de higiene detecta imports de red/BD/`os`/`datetime`/`dotenv` o tokens prohibidos dentro de `backend/core_math/`.
+  - `mypy --strict backend/core_math` reporta errores.
+  - Si se descubre que un valor de referencia de la spec es incorrecto: se detiene y se enmienda la spec con aprobación (nunca se ajusta el test).
+
+## 02 — League Schemas (`specs/02-league-schemas.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** modelo Pydantic `LeagueConfig` y tres YAML independientes en `configs/leagues/` (`nba.yaml`, `euroleague.yaml`, `ncaab.yaml`): minutos de partido (48/40/40), familia de distribución y `df`, `max_sigma_league`, `min_ev_pct`, `StakeLimits` (reutiliza contratos de 01), `max_drawdown_fraction`, ventanas de features, identificadores de liga por proveedor y TTL de caché; loader que falla cerrado.
+- **Dependencias:** 01 (`StakeLimits`, `DistributionFamily`).
+- **Cobertura mínima:** ≥ 90 %.
+- **Criterios de fallo / bloqueo (impiden abrir 03):**
+  - Un YAML con `kelly_fraction > 0.25`, stake > 2 %, exposición diaria > 6 % o minutos distintos de 48/40/40 carga sin error.
+  - Una clave desconocida o una clave obligatoria ausente es aceptada.
+  - Existe estado compartido/mutable entre ligas o un YAML referencia valores de otra liga.
+  - Cargar una liga inexistente no lanza error explícito.
+
+## 03 — Stats Adapters (`specs/03-stats-adapters.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:**
+  - **A. Infra compartida de resiliencia:** caché SQLite con `fetched_at_utc` y `ttl_seconds`; tabla `api_usage_log` con Hard Cap diario por proveedor (día UTC) comprobado antes de cada llamada; cliente HTTP base con timeout 10 s y máximo 2 reintentos con backoff exponencial ante 429/5xx.
+  - **B. Adaptador API-Basketball:** proveedor real + proveedor mock determinista con fixtures reales en `tests/fixtures/`; partidos y box scores por liga. Propondrá la variable `DAILY_API_BASKETBALL_LIMIT` (requiere aprobación).
+  - **C. Repositorio histórico con guardia temporal:** toda consulta recibe `as_of_utc: datetime` obligatorio (tz-aware UTC) y lanza `DataLeakageError` ante cualquier registro con `timestamp >= as_of_utc`.
+- **Dependencias:** 02 (config por liga).
+- **Cobertura mínima:** ≥ 85 %.
+- **Criterios de fallo / bloqueo (impiden abrir 03b):**
+  - Cualquier consulta devuelve un registro con `timestamp >= as_of_utc` o no lanza `DataLeakageError` (tests con fixtures que contienen partidos futuros).
+  - Se acepta un `as_of_utc` naive (sin zona horaria).
+  - Cualquier intento de red con `MOCK_MODE=true`.
+  - La llamada que excede el tope diario llega al proveedor en lugar de responder desde caché con advertencia.
+  - Mezcla de registros entre ligas en consultas del repositorio.
+  - Una respuesta cacheada sin `fetched_at_utc` o `ttl_seconds`, o una clave API aparece en logs.
+
+## 03b — Projection Model (`specs/03b-projection-model.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** ingeniería de features estrictamente causal (`as_of_utc: datetime` tz-aware UTC obligatorio) y modelos independientes de proyección `(mu, sigma)` para Spread y Total por liga (NBA 48 min, Euroliga 40 min, NCAAB 40 min), entrenados y calibrados exclusivamente con validación cronológica *walk-forward* optimizando NLL / CRPS (Constitución §2), emitiendo `model_version` y `features` auditables.
+- **Dependencias:** 01 (distribuciones Normal y Student-t para NLL/CRPS), 02 (`LeagueConfig`, ventanas y `max_sigma_league`), 03 (repositorio histórico con guardia `as_of_utc`).
+- **Cobertura mínima:** ≥ 90 %.
+- **Criterios de fallo / bloqueo (impiden abrir 04):**
+  - Cualquier cálculo de features lee datos con `timestamp >= as_of_utc`, no lanza `DataLeakageError` o acepta `as_of_utc` naive.
+  - El test de higiene detecta `KFold`, `StratifiedKFold`, `ShuffleSplit`, `train_test_split` aleatorio o agregados de temporada completa sin corte temporal.
+  - Datos, parámetros o varianzas (`sigma`) de una liga entran en el entrenamiento, calibración o inferencia de otra liga.
+  - El modelo emite `sigma <= 0` o `NaN/Inf`, se selecciona solo por *accuracy*, o no mejora la NLL / CRPS *walk-forward* de un baseline cronológico ingenuo (`sigma` constante por liga) sobre el dataset de fixtures.
+  - La proyección no incluye `model_version` ni el vector auditable de `features` requerido por `paper_trading`.
+
+## 04 — Odds Client (`specs/04-odds-client.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** cliente de The Odds API para mercados `spreads` y `totals` (NBA, Euroliga, NCAAB): normalización a cuotas decimales en contratos Pydantic, de-vig con 01, snapshots con `fetched_at_utc`, captura de cuota de cierre para CLV, Hard Cap `DAILY_ODDS_API_LIMIT` (50), caché y proveedor mock con fixtures reales.
+- **Dependencias:** 01, 02, 03 (infra de caché/presupuesto/HTTP).
+- **Cobertura mínima:** ≥ 85 %.
+- **Criterios de fallo / bloqueo (impiden abrir 05):**
+  - La llamada nº 51 del día UTC sale a red.
+  - La clave aparece en logs, excepciones o URLs registradas.
+  - Timeout > 10 s o más de 2 reintentos.
+  - Un mercado con cuota ≤ 1.0 u overround < 1.0 − 1e-12 llega aguas abajo sin rechazo.
+  - Snapshot sin `fetched_at_utc` o sin timestamp de la casa.
+  - Emparejamiento ambiguo partido↔cuota no descartado, o mezcla de cuotas entre ligas.
+  - El servidor FastAPI cae ante 429/5xx simulados.
+
+## 05 — Gemini Context (`specs/05-gemini-context.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** cliente Gemini como auditor cualitativo (lesiones, load management, noticias, alineaciones) con Structured Outputs validados contra `GeminiContextReport`; mapeo a veredicto con fail-safe a `REVISION_MANUAL`; Hard Cap `DAILY_GEMINI_API_LIMIT` (30); proveedor mock con fixtures.
+- **Dependencias:** 02, 03.
+- **Cobertura mínima:** ≥ 85 %.
+- **Criterios de fallo / bloqueo (impiden abrir 06):**
+  - Cualquier ruta (timeout, JSON inválido, excepción, cap alcanzado) produce `APROBAR`.
+  - El esquema o la salida de Gemini contiene o modifica cuotas, probabilidades o stake del motor.
+  - Gemini se invoca sobre un partido descartado sin el flag manual explícito.
+  - La llamada nº 31 del día UTC sale a red, o el prompt/log contiene claves.
+
+## 06 — Paper Trading (`specs/06-paper-trading.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** orquestación de señales (proyección → probabilidades → EV → stake → Gemini → veredicto); registro append-only con snapshot completo (`as_of_utc`, `league_id`, `model_version`, `features_json`, `raw_odds_json`, `fair_odds`, `ev_pct`, `stake_pct`, `gemini_json`, `verdict`, `closing_odds`); liquidación con push y cuartos; CLV; drawdown y exposición diaria por liga; métricas por liga (Log-Loss vs mercado de-vigged, calibración); estado `EN_PRUEBAS` y Go-Live Gate; endpoints FastAPI.
+- **Dependencias:** 01, 02, 03, 03b, 04, 05.
+- **Cobertura mínima:** ≥ 90 %.
+- **Criterios de fallo / bloqueo (impiden abrir 07):**
+  - Falta cualquier campo del snapshot, o un campo es modificable tras la inserción (solo cierre/liquidación, una única escritura).
+  - Stake > 2 % o suma de una jornada > 6 %.
+  - Liquidación inconsistente con las fórmulas de 01 (test cruzado).
+  - Señal con stake > 0 con drawdown por encima del límite del YAML.
+  - Liga marcada como lista sin cumplir las 4 condiciones del Go-Live Gate (≥ 200 señales cerradas, CLV medio > 0, Log-Loss < mercado de-vigged, calibración revisada).
+  - Métricas que mezclan ligas, o Gemini invocado sobre señal descartada.
+
+## 07 — Frontend UI (`specs/07-frontend-ui.md`)
+- **Estado:** [ ] Pendiente
+- **Objetivo exacto:** interfaz web sobre FastAPI: tablero por liga con estado de graduación, señales con veredicto/EV/stake/snapshot, historial de Paper Trading con CLV y calibración, avisos visibles de caché/Hard Cap/`MOCK_MODE`, botón manual de Gemini. Stack decidido por ADR dentro de la spec.
+- **Dependencias:** 06.
+- **Cobertura mínima:** ≥ 80 % de la lógica de UI + smoke e2e en `MOCK_MODE`.
+- **Criterios de fallo / bloqueo (impiden declarar el proyecto listo):**
+  - La UI muestra `APROBAR` cuando el backend no lo emitió.
+  - Advertencias de Hard Cap, caché o `MOCK_MODE` no visibles (test).
+  - Cualquier clave o contenido de `.env` en el bundle del cliente.
+  - Liga mostrada como lista sin Go-Live Gate, o la UI puede editar snapshots.
+  - El smoke e2e en `MOCK_MODE` falla.
+
+---
+
+## Riesgos y decisiones pendientes
+
+| ID | Riesgo / hueco | Propuesta | Decide |
+|---|---|---|---|
+| R1 | El modelo de proyección (μ, σ) no tiene spec propia entre las 7 | Resuelto (2026-12-20): separado en `specs/03b-projection-model.md` | Usuario |
+| R2 | API-Basketball no tiene Hard Cap en `.env.example` | 03 propondrá `DAILY_API_BASKETBALL_LIMIT` | Usuario (en 03) |
+| R3 | Stack del frontend sin definir | ADR dentro de 07 | Usuario (en 07) |
+| R4 | El directorio no es un repositorio git | Resuelto (2026-12-20): `git init` + commit inicial de documentación | Usuario |
