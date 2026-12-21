@@ -1,0 +1,21 @@
+league_id: "nba"
+regulation_minutes: 48
+distribution: "student_t"
+df: 8.0
+max_sigma_spread: 14.5
+max_sigma_total: 19.0
+min_ev_pct: 2.0
+max_drawdown_fraction: 0.15
+stake_limits:
+  kelly_fraction: 0.25
+  max_stake_fraction: 0.02
+  max_daily_exposure_fraction: 0.06
+alt_line_min_prob: 0.70
+alt_line_min_ev_pct: 2.5
+rolling_games_short: 5
+rolling_games_long: 15
+min_games_played: 8
+odds_api_sport_key: "basketball_nba"
+stats_provider: "api_basketball"
+stats_league_id: 12
+cache_ttl_seconds: 900

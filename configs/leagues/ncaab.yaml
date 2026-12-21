@@ -1,0 +1,21 @@
+league_id: "ncaab"
+regulation_minutes: 40
+distribution: "student_t"
+df: 5.0
+max_sigma_spread: 13.5
+max_sigma_total: 18.0
+min_ev_pct: 3.0
+max_drawdown_fraction: 0.12
+stake_limits:
+  kelly_fraction: 0.20
+  max_stake_fraction: 0.015
+  max_daily_exposure_fraction: 0.06
+alt_line_min_prob: null
+alt_line_min_ev_pct: null
+rolling_games_short: 5
+rolling_games_long: 12
+min_games_played: 6
+odds_api_sport_key: "basketball_ncaab"
+stats_provider: "api_basketball"
+stats_league_id: 116
+cache_ttl_seconds: 1200

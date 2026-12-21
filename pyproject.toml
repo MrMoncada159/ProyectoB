@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.7,<3.0",
     "scipy>=1.11,<2.0",
+    "pyyaml>=6.0,<7.0",
 ]
 
 [project.optional-dependencies]
@@ -12,6 +13,7 @@ dev = [
     "pytest>=8.0,<10.0",
     "pytest-cov>=5.0,<8.0",
     "mypy>=1.10,<2.0",
+    "types-PyYAML>=6.0,<7.0",
 ]
 
 [tool.pytest.ini_options]
@@ -20,7 +22,6 @@ pythonpath = ["."]
 filterwarnings = ["error"]
 
 [tool.coverage.run]
-source = ["backend/core_math"]
 branch = true
 
 [tool.coverage.report]

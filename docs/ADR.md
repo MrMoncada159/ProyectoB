@@ -10,6 +10,7 @@
 |---|---|---|---|---|
 | ADR-0001 | Adopción de la Constitución y del flujo SDD | Aceptada | 2026-12-20 | — |
 | ADR-0002 | Convenciones matemáticas de Core Math | Aceptada | 2026-12-20 | 01 |
+| ADR-0003 | Esquemas y aislamiento de configuración multi-liga | Aceptada | 2026-12-21 | 02 |
 
 ---
 
@@ -108,3 +109,38 @@ Las distribuciones continuas (Normal, Student-t) no asignan probabilidad a un pu
 
 #### Verificación
 Casos T01–T12 y tests de invariantes de `specs/01-core-math.md`.
+
+---
+
+## ADR-0003 — Esquemas y aislamiento de configuración multi-liga
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 02)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/02-league-schemas.md`
+
+#### Contexto
+NBA (48 min), Euroliga (40 min) y NCAAB (40 min) requieren configuraciones independientes, estrictas y libres de estado compartido mutable, accesibles desde `adapters/` y `services/` sin invertir dependencias entre capas.
+
+#### Decisión
+1. Ubicar el paquete en `backend/leagues/` (`exceptions.py`, `schemas.py`, `loader.py`, `__init__.py`), evitando acoplamiento circular entre `adapters/` y `services/`.
+2. Reutilizar directamente `STRICT`, `StakeLimits`, `DistributionFamily`, `DegreesOfFreedom` y `MarketType` de `backend.core_math`.
+3. Separar `max_sigma_spread` y `max_sigma_total` por liga y exponer `max_sigma_for_market(market)`.
+4. Declarar `StatsProvider` con `API_BASKETBALL = "api_basketball"` y `NBA_API = "nba_api"` para soportar ambos proveedores en Spec 03 sin reabrir Spec 02.
+5. Loader YAML *fail-closed* basado exclusivamente en `yaml.SafeLoader`, con rechazo de anclas, alias, merge keys (`<<`), multi-documentos y claves no-string/duplicadas; cero caché global mutable; retorno de `MappingProxyType` y validación de unicidad cruzada entre ligas.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Ubicar `LeagueConfig` dentro de `adapters/` o `services/` | Menos carpetas | Inversión de dependencias entre capas | Acopla `services`↔`adapters` |
+| Un único `max_sigma_league` | Un campo menos | Ignora la mayor varianza de Totales frente a Spreads | Calibración subóptima |
+| Caché global mutable de configs | Micro-optimización | Riesgo de estado compartido y contaminación en tests | Viola Constitución §2 (aislamiento total) |
+
+#### Consecuencias
+- **Positivas:** aislamiento garantizado, límites constitucionales heredados de Spec 01 y soporte tipado para `api_basketball` y `nba_api`.
+- **Negativas / costes:** lectura y validación desde disco en cada llamada al loader (coste despreciable para 3 archivos pequeños).
+
+#### Impacto en la Constitución
+- Artículos afectados: §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `T01–T08` y `E01–E26` de `specs/02-league-schemas.md`, más `mypy --strict backend/core_math backend/leagues`.

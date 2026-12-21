@@ -1,0 +1,21 @@
+league_id: "euroleague"
+regulation_minutes: 40
+distribution: "student_t"
+df: 7.0
+max_sigma_spread: 12.5
+max_sigma_total: 16.5
+min_ev_pct: 2.5
+max_drawdown_fraction: 0.15
+stake_limits:
+  kelly_fraction: 0.25
+  max_stake_fraction: 0.02
+  max_daily_exposure_fraction: 0.06
+alt_line_min_prob: 0.72
+alt_line_min_ev_pct: 3.0
+rolling_games_short: 4
+rolling_games_long: 12
+min_games_played: 6
+odds_api_sport_key: "basketball_euroleague"
+stats_provider: "api_basketball"
+stats_league_id: 120
+cache_ttl_seconds: 1800

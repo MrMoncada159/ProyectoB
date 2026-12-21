@@ -17,7 +17,7 @@
 | # | Spec | Estado | Depende de | Cobertura mínima |
 |---|---|---|---|---|
 | 01 | `01-core-math.md` | [x] Completada | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
-| 02 | `02-league-schemas.md` | [ ] Pendiente | 01 | ≥ 90 % |
+| 02 | `02-league-schemas.md` | [x] Completada | 01 | ≥ 90 % |
 | 03 | `03-stats-adapters.md` | [ ] Pendiente | 02 | ≥ 85 % |
 | 03b | `03b-projection-model.md` | [ ] Pendiente | 01, 02, 03 | ≥ 90 % |
 | 04 | `04-odds-client.md` | [ ] Pendiente | 01, 02, 03 | ≥ 85 % |
@@ -41,7 +41,7 @@
   - Si se descubre que un valor de referencia de la spec es incorrecto: se detiene y se enmienda la spec con aprobación (nunca se ajusta el test).
 
 ## 02 — League Schemas (`specs/02-league-schemas.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 88 passed, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde)
 - **Objetivo exacto:** modelo Pydantic `LeagueConfig` y tres YAML independientes en `configs/leagues/` (`nba.yaml`, `euroleague.yaml`, `ncaab.yaml`): minutos de partido (48/40/40), familia de distribución y `df`, `max_sigma_league`, `min_ev_pct`, `StakeLimits` (reutiliza contratos de 01), `max_drawdown_fraction`, ventanas de features, identificadores de liga por proveedor y TTL de caché; loader que falla cerrado.
 - **Dependencias:** 01 (`StakeLimits`, `DistributionFamily`).
 - **Cobertura mínima:** ≥ 90 %.
