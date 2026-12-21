@@ -1,0 +1,145 @@
+[
+  {
+    "id": "odds-nba-g1",
+    "sport_key": "basketball_nba",
+    "sport_title": "NBA",
+    "commence_time": "2026-11-12T00:30:00Z",
+    "home_team": "Boston Celtics",
+    "away_team": "Los Angeles Lakers",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2026-11-12T00:10:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-12T00:10:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.94, "point": -4.5},
+              {"name": "Los Angeles Lakers", "price": 1.96, "point": 4.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-12T00:10:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.95, "point": 220.5},
+              {"name": "Under", "price": 1.95, "point": 220.5}
+            ]
+          }
+        ]
+      },
+      {
+        "key": "draftkings",
+        "title": "DraftKings",
+        "last_update": "2026-11-12T00:08:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-12T00:08:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.88, "point": -4.5},
+              {"name": "Los Angeles Lakers", "price": 2.0, "point": 4.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-12T00:08:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.91, "point": 220.5},
+              {"name": "Under", "price": 1.96, "point": 220.5}
+            ]
+          }
+        ]
+      },
+      {
+        "key": "fanduel",
+        "title": "FanDuel",
+        "last_update": "2026-11-12T00:09:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-12T00:09:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.98, "point": -4.5},
+              {"name": "Los Angeles Lakers", "price": 1.9, "point": 4.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-12T00:09:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.97, "point": 220.5},
+              {"name": "Under", "price": 1.91, "point": 220.5}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "odds-nba-g-future",
+    "sport_key": "basketball_nba",
+    "sport_title": "NBA",
+    "commence_time": "2026-11-20T01:00:00Z",
+    "home_team": "Boston Celtics",
+    "away_team": "Denver Nuggets",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2026-11-19T23:30:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-19T23:30:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.92, "point": -4.0},
+              {"name": "Denver Nuggets", "price": 1.98, "point": 4.0}
+            ]
+          },
+          {
+            "key": "alternate_spreads",
+            "last_update": "2026-11-19T23:30:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.96, "point": -4.25},
+              {"name": "Denver Nuggets", "price": 1.94, "point": 4.25}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-19T23:30:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.93, "point": 218.0},
+              {"name": "Under", "price": 1.97, "point": 218.0}
+            ]
+          }
+        ]
+      },
+      {
+        "key": "draftkings",
+        "title": "DraftKings",
+        "last_update": "2026-11-19T23:25:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-19T23:25:00Z",
+            "outcomes": [
+              {"name": "Boston Celtics", "price": 1.9, "point": -4.0},
+              {"name": "Denver Nuggets", "price": 1.95, "point": 4.0}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-19T23:25:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.91, "point": 218.0},
+              {"name": "Under", "price": 1.93, "point": 218.0}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

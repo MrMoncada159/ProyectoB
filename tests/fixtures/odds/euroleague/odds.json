@@ -1,0 +1,106 @@
+[
+  {
+    "id": "odds-el-g1",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "EuroLeague",
+    "commence_time": "2026-11-11T19:00:00Z",
+    "home_team": "Real Madrid Baloncesto",
+    "away_team": "FC Barcelona",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2026-11-11T18:45:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-11T18:45:00Z",
+            "outcomes": [
+              {"name": "Real Madrid Baloncesto", "price": 1.93, "point": -5.5},
+              {"name": "FC Barcelona", "price": 1.97, "point": 5.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-11T18:45:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.96, "point": 164.5},
+              {"name": "Under", "price": 1.94, "point": 164.5}
+            ]
+          }
+        ]
+      },
+      {
+        "key": "bet365",
+        "title": "bet365",
+        "last_update": "2026-11-11T18:44:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-11T18:44:00Z",
+            "outcomes": [
+              {"name": "Real Madrid Baloncesto", "price": 1.9, "point": -5.5},
+              {"name": "FC Barcelona", "price": 1.95, "point": 5.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-11T18:44:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.91, "point": 164.5},
+              {"name": "Under", "price": 1.93, "point": 164.5}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "odds-el-g-future",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "EuroLeague",
+    "commence_time": "2026-11-22T19:30:00Z",
+    "home_team": "Olympiacos",
+    "away_team": "Fenerbahçe",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2026-11-22T19:10:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-22T19:10:00Z",
+            "outcomes": [
+              {"name": "Olympiacos", "price": 1.91, "point": -3.5},
+              {"name": "Fenerbahçe", "price": 1.99, "point": 3.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-11-22T19:10:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.95, "point": 158.5},
+              {"name": "Under", "price": 1.95, "point": 158.5}
+            ]
+          }
+        ]
+      },
+      {
+        "key": "bet365",
+        "title": "bet365",
+        "last_update": "2026-11-22T19:08:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2026-11-22T19:08:00Z",
+            "outcomes": [
+              {"name": "Olympiacos", "price": 1.89, "point": -3.5},
+              {"name": "Fenerbahçe", "price": 1.95, "point": 3.5}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

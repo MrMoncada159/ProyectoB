@@ -1,0 +1,97 @@
+"""Public API for The Odds API v4 client, de-vigging, matching, and CLV snapshots."""
+
+from backend.odds.client import TheOddsApiClient
+from backend.odds.contracts import (
+    CLOSING_WINDOW,
+    DEFAULT_MAX_TIPOFF_DIFF,
+    DEFAULT_ODDS_REGIONS,
+    DEFAULT_SHARP_BOOKMAKERS,
+    THE_ODDS_API_BASE_URL,
+    BestSideOffer,
+    BookmakerMarketQuote,
+    ClosingLineSnapshot,
+    MarketConsensus,
+    MatchBatchResult,
+    MatchedGameOdds,
+    NormalizedOddsEvent,
+    OddsApiMarketKey,
+    OddsClient,
+    OddsResult,
+    OddsSnapshotRecord,
+    OddsWarning,
+    OddsWarningCode,
+    ReferenceSource,
+)
+from backend.odds.exceptions import (
+    AdapterValidationError,
+    DailyHardCapExceededError,
+    DataLeakageError,
+    ExternalAPIError,
+    FixtureLoadError,
+    InvalidAsOfUtcError,
+    LeagueIsolationError,
+    OddsError,
+    OddsValidationError,
+    SecretConfigurationError,
+)
+from backend.odds.matcher import (
+    DEFAULT_TEAM_ALIASES,
+    match_odds_events_to_games,
+    normalize_team_name,
+)
+from backend.odds.mock_client import (
+    DEFAULT_ODDS_FIXTURES_DIR,
+    MockOddsClient,
+    build_odds_client,
+)
+from backend.odds.normalizer import (
+    normalize_event_odds_payload,
+    normalize_league_odds_payload,
+)
+from backend.odds.repository import (
+    OddsSnapshotRepository,
+    snapshots_from_matched_game,
+)
+
+__all__ = [
+    "CLOSING_WINDOW",
+    "DEFAULT_MAX_TIPOFF_DIFF",
+    "DEFAULT_ODDS_FIXTURES_DIR",
+    "DEFAULT_ODDS_REGIONS",
+    "DEFAULT_SHARP_BOOKMAKERS",
+    "DEFAULT_TEAM_ALIASES",
+    "THE_ODDS_API_BASE_URL",
+    "AdapterValidationError",
+    "BestSideOffer",
+    "BookmakerMarketQuote",
+    "ClosingLineSnapshot",
+    "DailyHardCapExceededError",
+    "DataLeakageError",
+    "ExternalAPIError",
+    "FixtureLoadError",
+    "InvalidAsOfUtcError",
+    "LeagueIsolationError",
+    "MarketConsensus",
+    "MatchBatchResult",
+    "MatchedGameOdds",
+    "MockOddsClient",
+    "NormalizedOddsEvent",
+    "OddsApiMarketKey",
+    "OddsClient",
+    "OddsError",
+    "OddsResult",
+    "OddsSnapshotRecord",
+    "OddsSnapshotRepository",
+    "OddsValidationError",
+    "OddsWarning",
+    "OddsWarningCode",
+    "ReferenceSource",
+    "SecretConfigurationError",
+    "TheOddsApiClient",
+    "build_odds_client",
+    "match_odds_events_to_games",
+    "normalize_event_odds_payload",
+    "normalize_league_odds_payload",
+    "normalize_team_name",
+    "snapshots_from_matched_game",
+]

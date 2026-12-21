@@ -1,0 +1,39 @@
+{
+  "odds-el-g1": {
+    "id": "odds-el-g1",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "EuroLeague",
+    "commence_time": "2026-11-11T19:00:00Z",
+    "home_team": "Real Madrid Baloncesto",
+    "away_team": "FC Barcelona",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2026-11-11T18:48:00Z",
+        "markets": [
+          {
+            "key": "alternate_spreads",
+            "last_update": "2026-11-11T18:48:00Z",
+            "outcomes": [
+              {"name": "Real Madrid Baloncesto", "price": 1.56, "point": -2.5},
+              {"name": "FC Barcelona", "price": 2.55, "point": 2.5},
+              {"name": "Real Madrid Baloncesto", "price": 2.34, "point": -8.5},
+              {"name": "FC Barcelona", "price": 1.66, "point": 8.5}
+            ]
+          },
+          {
+            "key": "alternate_totals",
+            "last_update": "2026-11-11T18:48:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.6, "point": 160.5},
+              {"name": "Under", "price": 2.45, "point": 160.5},
+              {"name": "Over", "price": 2.42, "point": 168.5},
+              {"name": "Under", "price": 1.62, "point": 168.5}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

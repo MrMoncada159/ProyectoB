@@ -13,6 +13,7 @@
 | ADR-0003 | Esquemas y aislamiento de configuración multi-liga | Aceptada | 2026-12-21 | 02 |
 | ADR-0004 | Resiliencia compartida, adaptadores de stats y repositorio temporal | Aceptada | 2026-12-21 | 03 |
 | ADR-0005 | Modelo de proyección causal walk-forward, métricas propias y DGP determinista | Aceptada | 2026-12-21 | 03b |
+| ADR-0006 | Cliente de cuotas The Odds API v4, de-vigging, emparejamiento determinista y snapshots CLV | Aceptada | 2026-12-21 | 04 |
 
 ---
 
@@ -218,3 +219,39 @@ El motor requiere proyectar `(mu, sigma)` para Spread y Total de forma 100 % ais
 
 #### Verificación
 Casos `E01–E22` y `T01–T10` de `specs/03b-projection-model.md`, cobertura ≥ 90 % (líneas y ramas) en `backend/modeling/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling`.
+
+---
+
+## ADR-0006 — Cliente de cuotas The Odds API v4, de-vigging, emparejamiento determinista y snapshots CLV
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 04)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/04-odds-client.md`
+
+#### Contexto
+El motor necesita ingerir mercados `spreads`, `totals`, `alternate_spreads` y `alternate_totals` desde The Odds API v4 para NBA, Euroliga y NCAAB sin duplicar infraestructura HTTP/caché/presupuesto (Spec 03), eliminar margen delegando en `backend.core_math.devig` (Spec 01), emparejar eventos con partidos sin falsos positivos ni mezcla entre ligas, y registrar snapshots inmutables con `closing_odds` para auditar CLV en Paper Trading (Spec 06) bajo el Hard Cap de `50` llamadas/día UTC.
+
+#### Decisión
+1. **Paquete dedicado `backend/odds/` con reutilización estricta:** se crea `backend/odds/` sin modificar Specs 01–03b ni diluir la cobertura de `backend/adapters/`. Toda salida HTTP pasa obligatoriamente por `ResilientHttpClient` (`ExternalProvider.ODDS_API`, `DAILY_ODDS_API_LIMIT=50`, `timeout <= 10s`, máx. `2` reintentos, `SQLiteCacheStore`, `SecretRedactor` + `SecretRedactingFilter` instalado también en `"backend.odds"`). `MockOddsClient` provee fixtures offline en `tests/fixtures/odds/` sin fallback silencioso a mock cuando `MOCK_MODE=false`.
+2. **Mercados estándar y alternativos bajo demanda:** `fetch_league_odds` consume `/v4/sports/{sport_key}/odds` (`spreads,totals`, `regions="eu,us"` por defecto, 1 llamada/liga); `fetch_event_alternate_odds` consume `/v4/sports/{sport_key}/events/{odds_event_id}/odds` (`alternate_spreads,alternate_totals`) bajo demanda por evento para proteger el presupuesto diario de 50 llamadas.
+3. **Validación cerrada, de-vigging Power y referencia *sharp*:** se descarta individualmente cualquier mercado con cuotas `<= 1.0`, lados incompletos, líneas incompatibles o no múltiplos de `0.25`, `bookmaker_last_update_utc` ausente, `sport_key` de otra liga u `overround < 1.0 - 1e-12` (D5). Se delega el de-vigging en `backend.core_math.devig` (`DevigMethod.POWER` por defecto, `PROPORTIONAL` seleccionable), priorizando casas *sharp* `("pinnacle", "circa", "bookmaker")` con fallback a media de probabilidades limpias de consenso (`SHARP_BOOKMAKER_UNAVAILABLE`) y exposición explícita de mejores cuotas ejecutables por lado.
+4. **Emparejamiento determinista sin fuzzy matching:** `normalize_team_name` aplica Unicode `NFKD` sin diacríticos + minúsculas + tabla explícita de alias aislada por `LeagueId`, ventana `|commence_time - tipoff_utc| <= 2 h` y orden estricto Home/Away; cualquier correspondencia `1→N` o `N→1` se descarta con `AMBIGUOUS_GAME_MATCH`.
+5. **Persistencia `odds_snapshots` con doble cerrojo `as_of_utc` y cierre pre-partido:** tabla SQLite WAL append-only (`data/engine.db`) con timestamps UTC de 27 caracteres (`fetched_at_utc`, `bookmaker_last_update_utc`), filtrado SQL `< as_of_utc` + re-verificación Python (`DataLeakageError`). La captura de `closing_odds` opera únicamente con `as_of_utc >= tipoff_utc` sobre la ventana `[tipoff_utc - 30 min, tipoff_utc)` (excluyendo cuotas *in-play*) y congela `is_closing = 1` de forma idempotente.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Colocar el cliente dentro de `backend/adapters/` | Menos paquetes | Reabre Spec 03 cerrada y mezcla su puerta de cobertura con Spec 04 | Rompe aislamiento entre specs |
+| Emparejamiento con fuzzy matching (Levenshtein / `difflib`) | Cubre variantes no registradas | Alto riesgo de colisiones en NCAAB (`Miami FL` vs `Miami OH`) | Viola Constitución §0 (preferible descartar que emparejar mal) |
+| Pedir líneas alternativas para toda la jornada automáticamente | Todo en una llamada de servicio | 10 partidos = 10 llamadas extra, agota rápidamente el Hard Cap de 50/día | Riesgo presupuestario (§4) |
+| Permitir cuotas *in-play* como fallback de `closing_odds` | Menos cierres `None` | Contamina el cálculo de CLV con información post-tipoff | Invalida la métrica CLV del Go-Live Gate |
+
+#### Consecuencias
+- **Positivas:** cero código duplicado de red/caché/de-vigging, cero fugas de `ODDS_API_KEY`, emparejamiento 100 % auditado y snapshots listos para CLV en Spec 06.
+- **Negativas / costes:** equipos con alias nuevos en proveedores externos requieren añadir su entrada explícita a la tabla de alias por liga antes de emparejarse.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E24` y `T01–T08` de `specs/04-odds-client.md`, cobertura ≥ 85 % (líneas y ramas) en `backend/odds/` y `mypy --strict backend/core_math backend/leagues backend/adapters backend/modeling backend/odds`.

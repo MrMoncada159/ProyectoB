@@ -20,7 +20,7 @@
 | 02 | `02-league-schemas.md` | [x] Completada | 01 | ≥ 90 % |
 | 03 | `03-stats-adapters.md` | [x] Completada | 02 | ≥ 85 % |
 | 03b | `03b-projection-model.md` | [x] Completada | 01, 02, 03 | ≥ 90 % |
-| 04 | `04-odds-client.md` | [ ] Pendiente | 01, 02, 03 | ≥ 85 % |
+| 04 | `04-odds-client.md` | [x] Completada | 01, 02, 03 | ≥ 85 % |
 | 05 | `05-gemini-context.md` | [ ] Pendiente | 02, 03 | ≥ 85 % |
 | 06 | `06-paper-trading.md` | [ ] Pendiente | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
 | 07 | `07-frontend-ui.md` | [ ] Pendiente | 06 | ≥ 80 % |
@@ -80,7 +80,7 @@
   - La proyección no incluye `model_version` ni el vector auditable de `features` requerido por `paper_trading`.
 
 ## 04 — Odds Client (`specs/04-odds-client.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 130 passed, 97.64 % `backend/odds`, 92.19 % `backend/modeling`, 93.03 % `backend/adapters`, 99.57 % `backend/leagues`, 99.66 % `backend/core_math`, `mypy --strict` verde en 37 archivos)
 - **Objetivo exacto:** cliente de The Odds API para mercados `spreads` y `totals` (NBA, Euroliga, NCAAB): normalización a cuotas decimales en contratos Pydantic, de-vig con 01, snapshots con `fetched_at_utc`, captura de cuota de cierre para CLV, Hard Cap `DAILY_ODDS_API_LIMIT` (50), caché y proveedor mock con fixtures reales.
 - **Dependencias:** 01, 02, 03 (infra de caché/presupuesto/HTTP).
 - **Cobertura mínima:** ≥ 85 %.
