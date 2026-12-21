@@ -1,0 +1,71 @@
+"""Pure deterministic mathematics library for Basketball Value Engine."""
+
+from backend.core_math.contracts import (
+    STRICT,
+    CircuitBreaker,
+    DecimalOdds,
+    DegreesOfFreedom,
+    DevigInput,
+    DevigMethod,
+    DevigResult,
+    DistributionFamily,
+    EVInput,
+    EVResult,
+    LegProbabilities,
+    LineProbabilityInput,
+    LineType,
+    MarketType,
+    OutcomeProbabilities,
+    Probability,
+    RiskGuards,
+    Selection,
+    StakeDecision,
+    StakeInput,
+    StakeLimits,
+)
+from backend.core_math.devig import devig
+from backend.core_math.distributions import line_probabilities
+from backend.core_math.ev_kelly import (
+    expected_value,
+    fair_odds,
+    kelly_full_fraction,
+    stake_decision,
+)
+from backend.core_math.exceptions import (
+    ConvergenceError,
+    CoreMathError,
+    DegenerateProbabilityError,
+)
+
+__all__ = [
+    "CircuitBreaker",
+    "ConvergenceError",
+    "CoreMathError",
+    "DecimalOdds",
+    "DegenerateProbabilityError",
+    "DegreesOfFreedom",
+    "DevigInput",
+    "DevigMethod",
+    "DevigResult",
+    "DistributionFamily",
+    "EVInput",
+    "EVResult",
+    "LegProbabilities",
+    "LineProbabilityInput",
+    "LineType",
+    "MarketType",
+    "OutcomeProbabilities",
+    "Probability",
+    "RiskGuards",
+    "STRICT",
+    "Selection",
+    "StakeDecision",
+    "StakeInput",
+    "StakeLimits",
+    "devig",
+    "expected_value",
+    "fair_odds",
+    "kelly_full_fraction",
+    "line_probabilities",
+    "stake_decision",
+]

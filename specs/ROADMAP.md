@@ -16,7 +16,7 @@
 
 | # | Spec | Estado | Depende de | Cobertura mínima |
 |---|---|---|---|---|
-| 01 | `01-core-math.md` | [~] Spec aprobada (Plan/Tasks en revisión) | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
+| 01 | `01-core-math.md` | [x] Completada | — | ≥ 95 % líneas **y** ramas (`backend/core_math/`) |
 | 02 | `02-league-schemas.md` | [ ] Pendiente | 01 | ≥ 90 % |
 | 03 | `03-stats-adapters.md` | [ ] Pendiente | 02 | ≥ 85 % |
 | 03b | `03b-projection-model.md` | [ ] Pendiente | 01, 02, 03 | ≥ 90 % |
@@ -28,7 +28,7 @@
 ---
 
 ## 01 — Core Math (`specs/01-core-math.md`)
-- **Estado:** [~] Spec aprobada (Plan/Tasks en revisión)
+- **Estado:** [x] Completada (2026-12-21 — 35 passed, 99.66 % cobertura con ramas, `mypy --strict` verde)
 - **Objetivo exacto:** biblioteca pura y determinista en `backend/core_math/`: de-vigging proporcional y Power; probabilidades `p_win / p_half_win / p_push / p_half_loss / p_loss` para Spread y Total con Normal y Student-t en líneas medias, enteras y cuartos; cuota justa; EV%; Kelly exacto, fraccional 0.25×, tope 2 % por apuesta y 6 % por jornada, con 5 cortacircuitos.
 - **Dependencias:** ninguna (cero APIs, cero BD, cero reloj).
 - **Cobertura mínima:** ≥ 95 % líneas y ramas en `backend/core_math/`.
