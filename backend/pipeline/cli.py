@@ -2,7 +2,7 @@
 
 import argparse
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import json
 import logging
 from pathlib import Path
@@ -42,6 +42,10 @@ from backend.pipeline.contracts import (
     TrainingCliReport,
 )
 from backend.pipeline.db_queries import count_league_rows
+from backend.pipeline.espn_ingestor import (
+    ESPN_NBA_BASE_URL,
+    EspnStatsIngestor,
+)
 from backend.pipeline.exceptions import (
     CacheEntryNotFoundError,
     DataLeakageError,
@@ -57,7 +61,8 @@ from backend.pipeline.nba_bulk import NbaLeagueGameLogIngestor
 from backend.pipeline.trainer import train_and_persist_league_model
 
 _LEAGUE_CHOICES: tuple[str, ...] = tuple(lid.value for lid in LeagueId)
-_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "nba_api", "api_basketball")
+_HISTORY_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "espn", "nba_api", "api_basketball")
+_SCHEDULE_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "espn", "api_basketball")
 _PIPELINE_LOGGER = logging.getLogger("backend.pipeline")
 
 
@@ -90,7 +95,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_hist.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
     p_hist.add_argument("--season", required=True)
-    p_hist.add_argument("--provider", choices=_PROVIDER_CHOICES, default="auto")
+    p_hist.add_argument("--provider", choices=_HISTORY_PROVIDER_CHOICES, default="auto")
+    p_hist.add_argument("--start-date", default=None, help="Fecha inicial YYYY-MM-DD (ESPN).")
+    p_hist.add_argument("--end-date", default=None, help="Fecha final YYYY-MM-DD (ESPN).")
+    p_hist.add_argument("--days", type=int, default=60, help="Dias hacia atras si faltan fechas (ESPN).")
     p_hist.add_argument("--max-calls", type=int, default=20)
     p_hist.add_argument("--from-cache-only", action="store_true")
     p_hist.add_argument("--db", type=Path, default=None)
@@ -102,6 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sched.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
     p_sched.add_argument("--season", required=True)
+    p_sched.add_argument("--provider", choices=_SCHEDULE_PROVIDER_CHOICES, default="auto")
+    p_sched.add_argument("--start-date", default=None, help="Fecha inicial YYYY-MM-DD (ESPN).")
+    p_sched.add_argument("--end-date", default=None, help="Fecha final YYYY-MM-DD (ESPN).")
+    p_sched.add_argument("--days", type=int, default=2, help="Dias desde hoy UTC si faltan fechas (ESPN).")
     p_sched.add_argument("--from-cache-only", action="store_true")
     p_sched.add_argument("--db", type=Path, default=None)
     p_sched.add_argument("--json", dest="json_sub", action="store_true")
@@ -306,6 +318,52 @@ def _require_live_mode_if_network(env: EnvSettings, from_cache_only: bool) -> No
         )
 
 
+def _parse_iso_date(raw: str, flag_name: str) -> date:
+    cleaned = raw.strip()
+    try:
+        return date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise AdapterValidationError(
+            f"Invalid {flag_name} {raw!r} (expected YYYY-MM-DD)"
+        ) from exc
+
+
+def _resolve_espn_date_range(
+    *,
+    raw_start: str | None,
+    raw_end: str | None,
+    days: int,
+    clock_fn: Callable[[], datetime],
+    is_history: bool,
+) -> tuple[date, date]:
+    if days <= 0:
+        raise AdapterValidationError(f"--days must be > 0, got {days}")
+    today_utc = validate_as_of_utc(clock_fn()).date()
+    if raw_start is None and raw_end is None:
+        if is_history:
+            end_d = today_utc - timedelta(days=1)
+            start_d = end_d - timedelta(days=days - 1)
+            return start_d, end_d
+        start_d = today_utc
+        end_d = start_d + timedelta(days=days - 1)
+        return start_d, end_d
+    if raw_start is not None and raw_end is not None:
+        start_d = _parse_iso_date(raw_start, "--start-date")
+        end_d = _parse_iso_date(raw_end, "--end-date")
+    elif raw_start is not None:
+        start_d = _parse_iso_date(raw_start, "--start-date")
+        end_d = start_d + timedelta(days=days - 1)
+    else:
+        assert raw_end is not None
+        end_d = _parse_iso_date(raw_end, "--end-date")
+        start_d = end_d - timedelta(days=days - 1)
+    if start_d > end_d:
+        raise AdapterValidationError(
+            f"--start-date {start_d.isoformat()} must be <= --end-date {end_d.isoformat()}"
+        )
+    return start_d, end_d
+
+
 def _run_ingest_history(
     *,
     args: argparse.Namespace,
@@ -319,12 +377,52 @@ def _run_ingest_history(
     _require_live_mode_if_network(env, from_cache_only)
     selected = str(args.provider)
     provider = (
-        "nba_api"
+        "espn"
         if selected == "auto" and league_config.league_id is LeagueId.NBA
         else ("api_basketball" if selected == "auto" else selected)
     )
     cache_store = SQLiteCacheStore(env.sqlite_db_path)
     stats_repo = StatsHistoryRepository(env.sqlite_db_path)
+
+    if provider == "espn":
+        if league_config.league_id is not LeagueId.NBA:
+            raise UnsupportedProviderForLeagueError(
+                f"espn supports only 'nba', got {league_config.league_id.value!r}"
+            )
+        start_d, end_d = _resolve_espn_date_range(
+            raw_start=args.start_date,
+            raw_end=args.end_date,
+            days=int(args.days),
+            clock_fn=clock_fn,
+            is_history=True,
+        )
+        espn_client = (
+            None
+            if from_cache_only
+            else ResilientHttpClient(
+                provider=ExternalProvider.NBA_API,
+                base_url=ESPN_NBA_BASE_URL,
+                cache_store=cache_store,
+                daily_limit=env.daily_nba_api_limit,
+                redactor=redactor,
+                transport=transport,
+                clock_fn=clock_fn,
+            )
+        )
+        return EspnStatsIngestor(
+            cache_store=cache_store,
+            stats_repo=stats_repo,
+            daily_limit=env.daily_nba_api_limit,
+            http_client=espn_client,
+            clock_fn=clock_fn,
+        ).ingest_history(
+            league_config=league_config,
+            season=str(args.season),
+            start_date=start_d,
+            end_date=end_d,
+            max_calls=int(args.max_calls),
+            from_cache_only=from_cache_only,
+        )
 
     if provider == "nba_api":
         if league_config.league_id is not LeagueId.NBA:
@@ -394,8 +492,55 @@ def _run_ingest_schedule(
 ) -> IngestionBatchReport:
     from_cache_only = bool(args.from_cache_only)
     _require_live_mode_if_network(env, from_cache_only)
+    selected = str(args.provider)
+    provider = (
+        "espn"
+        if selected == "auto" and league_config.league_id is LeagueId.NBA
+        else ("api_basketball" if selected == "auto" else selected)
+    )
     cache_store = SQLiteCacheStore(env.sqlite_db_path)
     stats_repo = StatsHistoryRepository(env.sqlite_db_path)
+
+    if provider == "espn":
+        if league_config.league_id is not LeagueId.NBA:
+            raise UnsupportedProviderForLeagueError(
+                f"espn supports only 'nba', got {league_config.league_id.value!r}"
+            )
+        start_d, end_d = _resolve_espn_date_range(
+            raw_start=args.start_date,
+            raw_end=args.end_date,
+            days=int(args.days),
+            clock_fn=clock_fn,
+            is_history=False,
+        )
+        day_count = (end_d - start_d).days + 1
+        dates = [start_d + timedelta(days=offset) for offset in range(day_count)]
+        espn_client = (
+            None
+            if from_cache_only
+            else ResilientHttpClient(
+                provider=ExternalProvider.NBA_API,
+                base_url=ESPN_NBA_BASE_URL,
+                cache_store=cache_store,
+                daily_limit=env.daily_nba_api_limit,
+                redactor=redactor,
+                transport=transport,
+                clock_fn=clock_fn,
+            )
+        )
+        return EspnStatsIngestor(
+            cache_store=cache_store,
+            stats_repo=stats_repo,
+            daily_limit=env.daily_nba_api_limit,
+            http_client=espn_client,
+            clock_fn=clock_fn,
+        ).ingest_schedule(
+            league_config=league_config,
+            season=str(args.season),
+            dates=dates,
+            from_cache_only=from_cache_only,
+        )
+
     api_client = (
         None
         if from_cache_only

@@ -33,6 +33,7 @@ class CanonicalTeamEntry(BaseModel):
     api_basketball_team_id: str = Field(pattern=r"^[0-9]+$")
     stats_nba_team_id: str = Field(pattern=r"^[0-9]+$")
     tricode: str = Field(pattern=r"^[A-Z]{3}$")
+    espn_tricode: str = Field(pattern=r"^[A-Z]{2,4}$")
     canonical_name: str = Field(min_length=3, max_length=64)
 
 

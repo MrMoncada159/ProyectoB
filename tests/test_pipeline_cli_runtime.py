@@ -190,7 +190,16 @@ def test_t07_cli_subcommands_exit_codes_and_redaction(
     transport = httpx.MockTransport(_transport_handler)
     out, err = io.StringIO(), io.StringIO()
     code = pipeline_main(
-        ["ingest-schedule", "--league", "nba", "--season", "2024-2025", "--json"],
+        [
+            "ingest-schedule",
+            "--league",
+            "nba",
+            "--season",
+            "2024-2025",
+            "--provider",
+            "api_basketball",
+            "--json",
+        ],
         env_settings=live_env,
         transport=transport,
         clock_fn=lambda: FIXED_NOW,
@@ -202,7 +211,7 @@ def test_t07_cli_subcommands_exit_codes_and_redaction(
 
     out, err = io.StringIO(), io.StringIO()
     code = pipeline_main(
-        ["ingest-history", "--league", "nba", "--season", "2024-2025"],
+        ["ingest-history", "--league", "nba", "--season", "2024-2025", "--provider", "nba_api"],
         env_settings=live_env,
         transport=transport,
         clock_fn=lambda: FIXED_NOW,

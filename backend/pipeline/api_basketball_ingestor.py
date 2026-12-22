@@ -165,6 +165,22 @@ def _parse_game_item(
     )
 
 
+def _extract_api_basketball_errors(root: Mapping[str, object]) -> AdapterWarning | None:
+    raw_errors = root.get("errors")
+    if raw_errors is None:
+        return None
+    if isinstance(raw_errors, (dict, list)) and len(raw_errors) == 0:
+        return None
+    if isinstance(raw_errors, str) and not raw_errors.strip():
+        return None
+    serialized = json.dumps(raw_errors, ensure_ascii=True, sort_keys=True)
+    return AdapterWarning(
+        code=WarningCode.MALFORMED_UPSTREAM_RECORD,
+        provider=ExternalProvider.API_BASKETBALL,
+        message=f"API-Basketball upstream error: {serialized}"[:500],
+    )
+
+
 def parse_api_basketball_games_payload(
     *,
     payload_json: str,
@@ -180,6 +196,9 @@ def parse_api_basketball_games_payload(
 
     games: list[GameRecord] = []
     warnings: list[AdapterWarning] = []
+    err_warning = _extract_api_basketball_errors(root)
+    if err_warning is not None:
+        warnings.append(err_warning)
     discarded = 0
     for idx, item in enumerate(response_items):
         try:
@@ -292,8 +311,11 @@ def parse_enriched_box_scores_payload(
 ) -> tuple[TeamBoxScoreRecord, TeamBoxScoreRecord]:
     """Parse API-Basketball /games/statistics/teams enriching missing fields from game."""
     root = _require_mapping(json.loads(payload_json), "api_basketball root")
+    err_warning = _extract_api_basketball_errors(root)
     response_items = root.get("response")
     if not isinstance(response_items, list) or len(response_items) != 2:
+        if err_warning is not None:
+            raise AdapterValidationError(err_warning.message)
         raise AdapterValidationError(
             f"Expected exactly 2 team box scores for game_id={game.game_id!r}"
         )

@@ -45,6 +45,7 @@ from backend.pipeline import (
     parse_api_basketball_games_payload,
     parse_enriched_box_scores_payload,
     resolve_nba_by_api_basketball_id,
+    resolve_nba_by_espn_tricode,
     resolve_nba_by_stats_id,
     resolve_nba_by_tricode,
 )
@@ -85,6 +86,7 @@ def test_t02_canonical_teams_unique_and_strict_resolution() -> None:
     assert len({e.api_basketball_team_id for e in NBA_CANONICAL_TEAMS}) == 30
     assert len({e.stats_nba_team_id for e in NBA_CANONICAL_TEAMS}) == 30
     assert len({e.tricode for e in NBA_CANONICAL_TEAMS}) == 30
+    assert len({e.espn_tricode for e in NBA_CANONICAL_TEAMS}) == 30
     assert len({e.canonical_name for e in NBA_CANONICAL_TEAMS}) == 30
 
     den = resolve_nba_by_stats_id("1610612743")
@@ -92,6 +94,8 @@ def test_t02_canonical_teams_unique_and_strict_resolution() -> None:
     assert den.tricode == "DEN"
     assert resolve_nba_by_api_basketball_id("139") == den
     assert resolve_nba_by_tricode("den") == den
+    assert resolve_nba_by_espn_tricode("wsh").api_basketball_team_id == "161"
+    assert resolve_nba_by_espn_tricode("utah").api_basketball_team_id == "160"
 
     with pytest.raises(CanonicalTeamNotFoundError):
         resolve_nba_by_stats_id("9999999999")
@@ -99,6 +103,8 @@ def test_t02_canonical_teams_unique_and_strict_resolution() -> None:
         resolve_nba_by_api_basketball_id("7322")
     with pytest.raises(CanonicalTeamNotFoundError):
         resolve_nba_by_tricode("ALL")
+    with pytest.raises(CanonicalTeamNotFoundError):
+        resolve_nba_by_espn_tricode("ALL")
 
 
 def test_t01_nba_leaguegamelog_bulk_reconciliation_and_validation(tmp_path: Path) -> None:

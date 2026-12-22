@@ -397,3 +397,39 @@ Cerradas las Specs 01–07, el diagnóstico real de `data/engine.db` (`1 359 872
 
 #### Verificación
 Casos `E01–E20` y `T01–T08` de `specs/08-live-pipeline.md`, cobertura `>= 90 %` (líneas y ramas) en `backend/pipeline/`, regresión intacta de los 9 paquetes backend y Node v26 (`>= 80 %`), y `mypy --strict` sobre los 10 paquetes backend.
+
+---
+
+## ADR-0011 — Ingestor público ESPN para NBA (`espn_ingestor.py`), extensión `espn_tricode` y detección de `errors` en API-Basketball
+
+- **Estado:** Aceptada (2026-12-22, junto con APROBADA SPEC 08B)
+- **Fecha:** 2026-12-22
+- **Spec relacionada:** `specs/08b-espn-ingestor.md`
+
+#### Contexto
+La verificación real realizada el `2026-12-22` demostró dos bloqueos en las fuentes previstas por Spec 08 para la temporada activa NBA `2026-2027`: `stats.nba.com/stats/leaguegamelog` sufre timeout de lectura (`3 × 10 s` sin respuesta HTTP), y el plan gratuito de `API-Basketball` restringe las consultas a las temporadas `2022–2024` (`RESULTS: 0`, `ERRORS: {'plan': 'Free plans do not have access to this season, try from 2022 to 2024.'}`), además de que `ApiBasketballIngestor` ignoraba el campo `errors` emitiendo `warnings: []`. En contraste, los endpoints públicos sin clave de ESPN para NBA (`/apis/site/v2/sports/basketball/nba/scoreboard`, `/summary?event=<id>` y `/teams?limit=50`) respondieron `HTTP 200` en `143–310 ms`, trajeron partidos `STATUS_SCHEDULED` de hoy (`2026-2027`), las **30** franquicias oficiales y todos los campos contables exigidos por `TeamBoxScoreRecord`. Adicionalmente, ESPN devolvió `HTTP 400` ante rangos `dates=YYYYMMDD-YYYYMMDD`, obligando a consultar día a día.
+
+#### Decisión
+1. **Reutilización de `ExternalProvider.NBA_API` sin reabrir Spec 03 (`Q1`):** `EspnStatsIngestor` (`backend/pipeline/espn_ingestor.py`) reutiliza `ResilientHttpClient` y `SQLiteCacheStore` bajo `ExternalProvider.NBA_API` con claves de caché disjuntas (`/apis/site/v2/...`), preservando intactos `backend/adapters/`, `len(ExternalProvider) == 4` y `WarningCode`.
+2. **Proveedor predeterminado `auto -> espn` para NBA en CLI (`Q2`, `Q5`):** con `--league nba --provider auto`, tanto `ingest-history` (default `--days 60` hasta ayer UTC) como `ingest-schedule` (default `--days 2`: hoy y mañana UTC) seleccionan `espn`, manteniendo `nba_api` y `api_basketball` seleccionables explícitamente.
+3. **Presupuesto local para la carga inicial (`Q3`):** se sube `DAILY_NBA_API_LIMIT=600` únicamente en el `.env` local (sin modificar `.env.example` ni código) para absorber la primera carga (~`460–510` llamadas); las corridas posteriores consumen solo ~`10–15/día` gracias al TTL de `30` días para históricos inmutables y a la omisión de `completed_ids`.
+4. **Identidad `espn_{event_id}`, `espn_tricode` y mapeo contable exacto (`Q4`):** se añade `espn_tricode` (`^[A-Z]{2,4}$`) al catálogo estático de las 30 franquicias (`GS`, `NO`, `NY`, `SA`, `UTAH`, `WSH` más las 24 idénticas) resolviendo siempre a `api_basketball_team_id`. Se usa `game_id = espn_{event_id}` para transiciones idempotentes `SCHEDULED → FINAL`, `totalTurnovers` para `turnovers` (fallback a `turnovers` solo si falta `totalTurnovers`) y `overtime_periods = max(0, period - 4)`.
+5. **Detección explícita de `errors` en `ApiBasketballIngestor` (`Q6`):** cuando `root.get("errors")` sea un `dict` o `list` no vacío en `/games` o `/games/statistics/teams`, emitir `AdapterWarning(code=WarningCode.MALFORMED_UPSTREAM_RECORD, provider=ExternalProvider.API_BASKETBALL, message="API-Basketball upstream error: ...")` truncado a 500 caracteres.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Añadir `ExternalProvider.ESPN` en Spec 03 | Proveedor separado en cuotas | Reabre `backend/adapters/` cerrada y rompe `len(providers) == 4` en tests E2E | Viola aislamiento SDD (`Q1`) |
+| Pagar plan `API-Basketball` | Un solo proveedor histórico | Coste recurrente antes de validar el sistema en Paper Trading real | Innecesario habiendo ESPN pública (`HTTP 200`, 143–310 ms) |
+| Importar CSVs manuales | Cero llamadas HTTP | Fricción diaria manual y sin partidos `scheduled` automáticos | Menor automatización y mantenibilidad |
+| Consultar rangos `dates=YYYYMMDD-YYYYMMDD` | Menos llamadas a `/scoreboard` | ESPN responde `HTTP 400` | No soportado por el API real de ESPN |
+
+#### Consecuencias
+- **Positivas:** temporada NBA `2026-2027` desbloqueada sin costo de API ni dependencias nuevas, cero `FINAL` huérfanos, TTL largo (30 días) para históricos inmutables, errores de plan de `API-Basketball` visibles y compatibilidad 1:1 con `api_basketball_team_id`.
+- **Negativas / costes:** la primera carga histórica requiere ~`460–510` llamadas rápidas a ESPN y el endpoint público no cuenta con SLA contractual (mitigado por caché persistente de 30 días, reintentos y conservación de `nba_api`/`api_basketball`).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E14` y `T01–T06` de `specs/08b-espn-ingestor.md`, cobertura `>= 90 %` (líneas y ramas) en `backend/pipeline/`, regresión intacta de los 10 paquetes backend y Node v26 (`>= 80 %`), y `mypy --strict` sobre los 10 paquetes.

@@ -1,0 +1,127 @@
+{
+  "401900001": {
+    "header": {"season": {"year": 2027, "type": 2}},
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "away",
+          "team": {"abbreviation": "GS", "displayName": "Golden State Warriors"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "34-76"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "11-33"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "17-26"},
+            {"name": "offensiveRebounds", "displayValue": "6"},
+            {"name": "defensiveRebounds", "displayValue": "20"},
+            {"name": "totalRebounds", "displayValue": "26"},
+            {"name": "assists", "displayValue": "21"},
+            {"name": "steals", "displayValue": "11"},
+            {"name": "blocks", "displayValue": "5"},
+            {"name": "turnovers", "displayValue": "8"},
+            {"name": "totalTurnovers", "displayValue": "9"},
+            {"name": "fouls", "displayValue": "21"}
+          ]
+        },
+        {
+          "homeAway": "home",
+          "team": {"abbreviation": "WSH", "displayName": "Washington Wizards"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "41-81"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "15-35"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "10-17"},
+            {"name": "offensiveRebounds", "displayValue": "14"},
+            {"name": "defensiveRebounds", "displayValue": "40"},
+            {"name": "totalRebounds", "displayValue": "54"},
+            {"name": "assists", "displayValue": "25"},
+            {"name": "steals", "displayValue": "3"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "turnovers", "displayValue": "20"},
+            {"name": "totalTurnovers", "displayValue": "22"},
+            {"name": "fouls", "displayValue": "23"}
+          ]
+        }
+      ]
+    }
+  },
+  "401900002": {
+    "header": {"season": {"year": 2027, "type": 2}},
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"abbreviation": "NY", "displayName": "New York Knicks"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "44-90"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "16-42"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "20-24"},
+            {"name": "offensiveRebounds", "displayValue": "11"},
+            {"name": "defensiveRebounds", "displayValue": "34"},
+            {"name": "totalRebounds", "displayValue": "45"},
+            {"name": "assists", "displayValue": "28"},
+            {"name": "steals", "displayValue": "6"},
+            {"name": "blocks", "displayValue": "6"},
+            {"name": "turnovers", "displayValue": "11"},
+            {"name": "fouls", "displayValue": "20"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"abbreviation": "NO", "displayName": "New Orleans Pelicans"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "43-92"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "13-36"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "21-26"},
+            {"name": "offensiveRebounds", "displayValue": "12"},
+            {"name": "defensiveRebounds", "displayValue": "31"},
+            {"name": "totalRebounds", "displayValue": "43"},
+            {"name": "assists", "displayValue": "26"},
+            {"name": "steals", "displayValue": "7"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "turnovers", "displayValue": "13"},
+            {"name": "fouls", "displayValue": "21"}
+          ]
+        }
+      ]
+    }
+  },
+  "401900003": {
+    "header": {"season": {"year": 2027, "type": 2}},
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"abbreviation": "SA", "displayName": "San Antonio Spurs"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "30-70"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "10-30"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "10-12"},
+            {"name": "offensiveRebounds", "displayValue": "8"},
+            {"name": "defensiveRebounds", "displayValue": "24"},
+            {"name": "totalRebounds", "displayValue": "32"},
+            {"name": "assists", "displayValue": "18"},
+            {"name": "steals", "displayValue": "5"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "totalTurnovers", "displayValue": "12"},
+            {"name": "fouls", "displayValue": "18"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"abbreviation": "MIL", "displayName": "Milwaukee Bucks"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "36-78"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "10-28"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "13-16"},
+            {"name": "offensiveRebounds", "displayValue": "9"},
+            {"name": "defensiveRebounds", "displayValue": "28"},
+            {"name": "totalRebounds", "displayValue": "37"},
+            {"name": "assists", "displayValue": "21"},
+            {"name": "steals", "displayValue": "6"},
+            {"name": "blocks", "displayValue": "4"},
+            {"name": "totalTurnovers", "displayValue": "10"},
+            {"name": "fouls", "displayValue": "19"}
+          ]
+        }
+      ]
+    }
+  }
+}

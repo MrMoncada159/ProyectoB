@@ -25,6 +25,7 @@
 | 06 | `06-paper-trading.md` | [x] Completada | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
 | 07 | `07-frontend-ui.md` | [x] Completada | 06 | ≥ 80 % |
 | 08 | `08-live-pipeline.md` | [x] Completada | 01, 02, 03, 03b, 04, 05, 06, 07 | ≥ 90 % (`backend/pipeline/`) |
+| 08b | `08b-espn-ingestor.md` | [x] Completada | 01–08 | ≥ 90 % (`backend/pipeline/`) |
 
 ---
 
@@ -140,6 +141,17 @@
   - Un artefacto con `fit_as_of_utc > as_of_utc` no lanza `DataLeakageError` (en carga fresca o en cache hit).
   - `train-model` persiste un modelo con `beats_baseline == False` sin `--allow-below-baseline`, o corrompe el artefacto anterior ante un error de escritura.
   - La ingesta excede el Hard Cap diario UTC, inserta partidos `FINAL` huérfanos sin sus 2 `team_box_scores`, acepta `MOCK_MODE=true` saliendo a red sin `--from-cache-only`, o filtra secretos.
+  - Cobertura < 90 % en `backend/pipeline/`, regresión en cualquier paquete backend/Node, o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 08b — ESPN Ingestor (`specs/08b-espn-ingestor.md`)
+- **Estado:** [x] Completada (2026-12-22 — 188 passed pytest, 21 passed Node v26 [`99.74 %` líneas / `85.15 %` ramas / `100.00 %` funcs], `92 %` `backend/pipeline` [`espn_ingestor.py` `85 %`], `89 %` `backend/web`, `94 %` `backend/services`, `95 %` `backend/api`, `99 %` `backend/gemini`, `98 %` `backend/odds`, `92 %` `backend/modeling`, `93 %` `backend/adapters`, `99 %` `backend/leagues`, `99 %` `backend/core_math` [global `94.35 %`], `mypy --strict` verde en 72 archivos)
+- **Objetivo exacto:** añadir `EspnStatsIngestor` en `backend/pipeline/` (endpoints públicos NBA `/scoreboard?dates=YYYYMMDD` y `/summary?event=<id>` bajo `ExternalProvider.NBA_API`, TTL de 30 días para históricos, `espn_{event_id}`, `espn_tricode` en las 30 franquicias NBA, `totalTurnovers`, `max(0, period - 4)`), fijar `auto -> espn` para NBA en CLI (`--days 60` / `--days 2`) y emitir advertencia explícita cuando `API-Basketball` devuelva `errors` no vacío.
+- **Dependencias:** 01, 02, 03, 03b, 04, 05, 06, 07, 08.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, sin regresiones en los 10 paquetes backend ni en Node v26 (≥ 80 %).
+- **Criterios de fallo / bloqueo (impiden cerrar 08b):**
+  - Cualquier `espn_tricode` oficial (`GS`, `NO`, `NY`, `SA`, `UTAH`, `WSH`, etc.) falla o colisiona, o se acepta un equipo All-Star/exhibición.
+  - `ingest-schedule` persiste partidos `FINAL` huérfanos, o `ingest-history` omite identidades contables de `TeamBoxScoreRecord` o repite `/summary` para `completed_ids`.
+  - Se modifica Spec 03 (`backend/adapters/`, `len(ExternalProvider) != 4`) o `ApiBasketballIngestor` devuelve `warnings: []` ante `errors` no vacío.
   - Cobertura < 90 % en `backend/pipeline/`, regresión en cualquier paquete backend/Node, o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---

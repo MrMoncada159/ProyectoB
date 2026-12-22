@@ -8,6 +8,7 @@ from backend.pipeline.api_basketball_ingestor import (
 from backend.pipeline.canonical_teams import (
     NBA_CANONICAL_TEAMS,
     resolve_nba_by_api_basketball_id,
+    resolve_nba_by_espn_tricode,
     resolve_nba_by_stats_id,
     resolve_nba_by_tricode,
 )
@@ -28,6 +29,15 @@ from backend.pipeline.db_queries import (
     list_final_games_missing_box_scores,
     list_games_for_season,
     list_scheduled_games,
+)
+from backend.pipeline.espn_ingestor import (
+    ESPN_NBA_BASE_URL,
+    ESPN_SCOREBOARD_ENDPOINT,
+    ESPN_SUMMARY_ENDPOINT,
+    HISTORICAL_IMMUTABLE_TTL_SECONDS,
+    EspnStatsIngestor,
+    parse_espn_scoreboard_payload,
+    parse_espn_summary_payload,
 )
 from backend.pipeline.exceptions import (
     CacheEntryNotFoundError,
@@ -61,6 +71,11 @@ __all__ = [
     "CanonicalTeamEntry",
     "CanonicalTeamNotFoundError",
     "DataLeakageError",
+    "ESPN_NBA_BASE_URL",
+    "ESPN_SCOREBOARD_ENDPOINT",
+    "ESPN_SUMMARY_ENDPOINT",
+    "EspnStatsIngestor",
+    "HISTORICAL_IMMUTABLE_TTL_SECONDS",
     "IngestionBatchReport",
     "InvalidAsOfUtcError",
     "LeagueIsolationError",
@@ -93,8 +108,11 @@ __all__ = [
     "normalize_nba_season",
     "parse_api_basketball_games_payload",
     "parse_enriched_box_scores_payload",
+    "parse_espn_scoreboard_payload",
+    "parse_espn_summary_payload",
     "persist_model_artifact",
     "resolve_nba_by_api_basketball_id",
+    "resolve_nba_by_espn_tricode",
     "resolve_nba_by_stats_id",
     "resolve_nba_by_tricode",
     "train_and_persist_league_model",
