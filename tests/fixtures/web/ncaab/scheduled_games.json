@@ -1,0 +1,50 @@
+[
+  {
+    "league_id": "ncaab",
+    "game_id": "ncaab-web-1",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T19:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NCAAB-T01",
+    "home_team_name": "Team NCAAB-T01",
+    "away_team_id": "NCAAB-T02",
+    "away_team_name": "Team NCAAB-T02",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "ncaab",
+    "game_id": "ncaab-web-2",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T20:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NCAAB-T03",
+    "home_team_name": "Team NCAAB-T03",
+    "away_team_id": "NCAAB-T04",
+    "away_team_name": "Team NCAAB-T04",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "ncaab",
+    "game_id": "ncaab-web-3",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T21:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NCAAB-T05",
+    "home_team_name": "Team NCAAB-T05",
+    "away_team_id": "NCAAB-T06",
+    "away_team_name": "Team NCAAB-T06",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  }
+]

@@ -23,7 +23,7 @@
 | 04 | `04-odds-client.md` | [x] Completada | 01, 02, 03 | ≥ 85 % |
 | 05 | `05-gemini-context.md` | [x] Completada | 02, 03 | ≥ 85 % |
 | 06 | `06-paper-trading.md` | [x] Completada | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
-| 07 | `07-frontend-ui.md` | [ ] Pendiente | 06 | ≥ 80 % |
+| 07 | `07-frontend-ui.md` | [x] Completada | 06 | ≥ 80 % |
 
 ---
 
@@ -118,7 +118,7 @@
   - Métricas que mezclan ligas, o Gemini invocado sobre señal descartada.
 
 ## 07 — Frontend UI (`specs/07-frontend-ui.md`)
-- **Estado:** [ ] Pendiente
+- **Estado:** [x] Completada (2026-12-21 — 21 passed Node v26 [`99.74 %` líneas / `85.15 %` ramas / `100.00 %` funcs], 169 passed pytest, `88.68 %` `backend/web`, `93.71 %` `backend/services`, `95.41 %` `backend/api`, `99.62 %` `backend/gemini`, `97.64 %` `backend/odds`, `92.19 %` `backend/modeling`, `93.08 %` `backend/adapters`, `99.57 %` `backend/leagues`, `99.66 %` `backend/core_math`, `mypy --strict` verde en 60 archivos)
 - **Objetivo exacto:** interfaz web sobre FastAPI: tablero por liga con estado de graduación, señales con veredicto/EV/stake/snapshot, historial de Paper Trading con CLV y calibración, avisos visibles de caché/Hard Cap/`MOCK_MODE`, botón manual de Gemini. Stack decidido por ADR dentro de la spec.
 - **Dependencias:** 06.
 - **Cobertura mínima:** ≥ 80 % de la lógica de UI + smoke e2e en `MOCK_MODE`.
@@ -137,5 +137,5 @@
 |---|---|---|---|
 | R1 | El modelo de proyección (μ, σ) no tiene spec propia entre las 7 | Resuelto (2026-12-20): separado en `specs/03b-projection-model.md` | Usuario |
 | R2 | API-Basketball no tiene Hard Cap en `.env.example` | Resuelto (2026-12-21): aprobado `DAILY_API_BASKETBALL_LIMIT=80` en Spec 03 | Usuario |
-| R3 | Stack del frontend sin definir | ADR dentro de 07 | Usuario (en 07) |
+| R3 | Stack del frontend sin definir | Resuelto (2026-12-21): `ADR-0009` aprobada (HTML5 + CSS3 + ES Modules `.mjs` vanilla sin `npm`/bundler/CDN servido por `backend/web/` + `node v26 --test`) | Usuario |
 | R4 | El directorio no es un repositorio git | Resuelto (2026-12-20): `git init` + commit inicial de documentación | Usuario |

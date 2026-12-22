@@ -1,0 +1,109 @@
+[
+  {
+    "id": "odds-euroleague-web-1",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "Euroleague",
+    "commence_time": "2027-07-17T19:00:00Z",
+    "home_team": "Team EUROLEAGUE-T01",
+    "away_team": "Team EUROLEAGUE-T02",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2027-07-17T15:55:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Team EUROLEAGUE-T01", "price": 3.4, "point": -3.5},
+              {"name": "Team EUROLEAGUE-T02", "price": 1.4, "point": 3.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.95, "point": 162.5},
+              {"name": "Under", "price": 1.95, "point": 162.5}
+            ]
+          },
+          {
+            "key": "alternate_spreads",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Team EUROLEAGUE-T01", "price": 1.35, "point": 6.5},
+              {"name": "Team EUROLEAGUE-T02", "price": 3.55, "point": -6.5}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "odds-euroleague-web-2",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "Euroleague",
+    "commence_time": "2027-07-17T20:00:00Z",
+    "home_team": "Team EUROLEAGUE-T03",
+    "away_team": "Team EUROLEAGUE-T04",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2027-07-17T15:55:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Team EUROLEAGUE-T03", "price": 3.1, "point": -2.5},
+              {"name": "Team EUROLEAGUE-T04", "price": 1.45, "point": 2.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.92, "point": 164.0},
+              {"name": "Under", "price": 1.96, "point": 164.0}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "odds-euroleague-web-3",
+    "sport_key": "basketball_euroleague",
+    "sport_title": "Euroleague",
+    "commence_time": "2027-07-17T21:00:00Z",
+    "home_team": "Team EUROLEAGUE-T05",
+    "away_team": "Team EUROLEAGUE-T06",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "title": "Pinnacle",
+        "last_update": "2027-07-17T15:55:00Z",
+        "markets": [
+          {
+            "key": "spreads",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Team EUROLEAGUE-T05", "price": 2.9, "point": -1.5},
+              {"name": "Team EUROLEAGUE-T06", "price": 1.5, "point": 1.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2027-07-17T15:55:00Z",
+            "outcomes": [
+              {"name": "Over", "price": 1.95, "point": 160.5},
+              {"name": "Under", "price": 1.95, "point": 160.5}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -16,6 +16,7 @@
 | ADR-0006 | Cliente de cuotas The Odds API v4, de-vigging, emparejamiento determinista y snapshots CLV | Aceptada | 2026-12-21 | 04 |
 | ADR-0007 | Auditor cualitativo Gemini REST v1beta sobre ResilientHttpClient.post_json y veredicto Fail-Safe | Aceptada | 2026-12-21 | 05 |
 | ADR-0008 | Orquestador Paper Trading, libro SQLite inmutable con triggers, Go-Live Gate y API FastAPI | Aceptada | 2026-12-21 | 06 |
+| ADR-0009 | Stack frontend vanilla ESM sin bundler, composición web FastAPI y tests nativos Node v26 | Aceptada | 2026-12-21 | 07 |
 
 ---
 
@@ -326,3 +327,37 @@ Una vez cerradas las capas puras y de adaptadores (Specs 01, 02, 03, 03b, 04 y 0
 
 #### Verificación
 Casos `E01–E24` y `T01–T08` de `specs/06-paper-trading.md`, cobertura ≥ 90 % (líneas y ramas) en `backend/services/` y `backend/api/`, y `mypy --strict` sobre los 8 paquetes.
+
+---
+
+## ADR-0009 — Stack frontend vanilla ESM sin bundler, composición web FastAPI y tests nativos Node v26
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 07)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/07-frontend-ui.md`
+
+#### Contexto
+Cerrado el backend completo (Specs 01–06), el **Riesgo R3** exigía definir el stack de `frontend/` antes de implementar la interfaz web sobre los 11 endpoints `/api/v1/...`. La auditoría real del entorno local detectó `C:\Program Files\nodejs\node.exe v26.13.1` con test runner nativo (`--test`, `--experimental-test-coverage`), `npm.ps1` bloqueado por la `ExecutionPolicy` de PowerShell (`UnauthorizedAccess`), y soporte nativo de `mimetypes` en Python 3.12 para `.mjs` → `text/javascript` y `.css` → `text/css`. La Constitución (§0, §1, §3, §4) prohíbe dependencias innecesarias, llamadas externas desde el navegador, exposición de `.env`/claves y modificaciones sobre snapshots o paquetes cerrados.
+
+#### Decisión
+1. **Frontend vanilla sin bundler ni `npm` (Q1, Q6):** HTML5 semántico + CSS3 vanilla (cero CDN/fuentes externas) + ES Modules JavaScript (`.mjs` en `frontend/js/`, cero `package.json` y cero `node_modules`). Interfaz visible en español preservando literalmente los enums exactos del backend (`EN_PRUEBAS`, `LISTA_PARA_OPERAR`, `APROBAR`, `REVISION_MANUAL`, `DESCARTAR`, `nba`/`euroleague`/`ncaab`, `spread`/`total`).
+2. **Paquete aditivo de composición `backend/web/` (Q2):** `backend/web/` (`app.py`, `runtime.py`, `__init__.py`) envuelve `backend.api.create_app(container)`, registra defensivamente `mimetypes.add_type("text/javascript", ".mjs", strict=False)`, sirve `GET /` (`frontend/index.html`) y monta `frontend/` en `/assets` sin tocar ninguno de los 8 paquetes cerrados de Specs 01–06 ni añadir dependencias a `pyproject.toml`.
+3. **Runtime dual estricto `MOCK_MODE` (Q3):** con `MOCK_MODE=true`, `build_runtime_container` siembra SQLite de forma idempotente desde `tests/fixtures/modeling/{league}`, usa `MOCK_CLOCK_UTC = 2027-07-17T16:00:00.000000Z` y lee partidos programados, cuotas principales/alternativas y reportes Gemini desde `tests/fixtures/web/` (costo \$0, cero red externa). Con `MOCK_MODE=false`, prohíbe cualquier fallback silencioso a fixtures mock y responde HTTP `503 model_unavailable` si no existe modelo persistido.
+4. **CSP estricta y guardias anti-engaño (Q5):** cabecera `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'` más `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` y `X-Frame-Options: DENY`. La UI escapa todo contenido dinámico (`escapeHtml`), aplica fail-safe a `REVISION_MANUAL` (`sanitizeSafeVerdict`) y `EN_PRUEBAS` (`evaluateSafeReadiness`), y solo invoca rutas relativas `/api/v1/...` (`assertRelativeApiPath`).
+5. **Estrategia de tests nativa (Q4):** tests unitarios puros con `node --test --experimental-test-coverage` (`>= 80 %` líneas, ramas y funciones sobre los 6 módulos puros de `frontend/js/`, excluyendo `app.mjs` que queda cubierto por el smoke E2E offline `tests/test_web_e2e.py` con `TestClient` en `MOCK_MODE=true`).
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| React / Vue + Vite + Vitest | Ecosistema de componentes | Exige `npm`, `node_modules` y paso de build; choca con `npm.ps1` bloqueado en PowerShell | Complejidad y fricción operativa innecesarias |
+| Streamlit / HTMX | Menos JS manual | Streamlit duplica servidor fuera de FastAPI; HTMX acopla plantillas al backend | Dificulta CSP estricta, multipart y tests offline |
+
+#### Consecuencias
+- **Positivas:** cero dependencias Python/JS nuevas, arranque local instantáneo con `uvicorn`, CSP `'self'` real, cobertura de ramas medida nativamente por Node v26 y 100 % de aislamiento respecto a Specs 01–06.
+- **Negativas / costes:** requiere disciplina explícita de `escapeHtml` en los renderers puros (mitigada por tests `E06`/`T05` y escáner estático `T08`).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E20` y `T01–T08` de `specs/07-frontend-ui.md`, cobertura Node `>= 80 %` (líneas, ramas y funciones) en `frontend/js/` (excluyendo `app.mjs`), cobertura `backend/web >= 85 %` + regresión de los 8 paquetes backend y `mypy --strict` sobre los 9 paquetes.

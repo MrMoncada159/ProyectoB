@@ -1,0 +1,50 @@
+[
+  {
+    "league_id": "euroleague",
+    "game_id": "euroleague-web-1",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T19:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "EUROLEAGUE-T01",
+    "home_team_name": "Team EUROLEAGUE-T01",
+    "away_team_id": "EUROLEAGUE-T02",
+    "away_team_name": "Team EUROLEAGUE-T02",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "euroleague",
+    "game_id": "euroleague-web-2",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T20:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "EUROLEAGUE-T03",
+    "home_team_name": "Team EUROLEAGUE-T03",
+    "away_team_id": "EUROLEAGUE-T04",
+    "away_team_name": "Team EUROLEAGUE-T04",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "euroleague",
+    "game_id": "euroleague-web-3",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T21:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "EUROLEAGUE-T05",
+    "home_team_name": "Team EUROLEAGUE-T05",
+    "away_team_id": "EUROLEAGUE-T06",
+    "away_team_name": "Team EUROLEAGUE-T06",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  }
+]

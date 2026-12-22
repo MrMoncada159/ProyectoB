@@ -1,0 +1,405 @@
+"""Offline E2E smoke, security, idempotency, and static hygiene tests for Spec 07."""
+
+from __future__ import annotations
+
+import ast
+from datetime import timedelta
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import threading
+from typing import Any
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+import pytest
+
+from backend.adapters import EnvSettings, SecretConfigurationError, format_utc_iso
+from backend.leagues import LeagueId
+from backend.services import ModelUnavailableError
+from backend.web import CSP_HEADER, MOCK_CLOCK_UTC, build_runtime_container, create_web_app
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WEB_DIR = REPO_ROOT / "backend" / "web"
+FRONTEND_DIR = REPO_ROOT / "frontend"
+
+SECRET_ODDS = "E2E_SECRET_ODDS_888"
+SECRET_GEMINI = "E2E_SECRET_GEMINI_888"
+SECRET_BASKET = "E2E_SECRET_BASKET_888"
+VALID_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+JS_FILES = (
+    "guards.mjs",
+    "formatters.mjs",
+    "api_client.mjs",
+    "calibration_svg.mjs",
+    "state.mjs",
+    "renderers.mjs",
+    "app.mjs",
+)
+
+
+@pytest.fixture(autouse=True)
+def block_outbound_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block outbound TCP and DNS while preserving Windows TestClient local socketpair."""
+    orig_connect = socket.socket.connect
+    orig_socketpair = socket.socketpair
+    state = threading.local()
+
+    def _wrapped_socketpair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
+        state.in_socketpair = True
+        try:
+            return orig_socketpair(*args, **kwargs)
+        finally:
+            state.in_socketpair = False
+
+    def _guarded_connect(self: socket.socket, address: Any) -> Any:
+        if (
+            getattr(state, "in_socketpair", False)
+            and isinstance(address, tuple)
+            and len(address) >= 1
+            and address[0] in ("127.0.0.1", "::1")
+        ):
+            return orig_connect(self, address)
+        raise RuntimeError(f"Outbound network forbidden in web E2E tests: {address!r}")
+
+    def _forbidden(*args: object, **kwargs: object) -> Any:
+        raise RuntimeError(f"Outbound network forbidden in web E2E tests: {args!r}")
+
+    monkeypatch.setattr(socket, "socketpair", _wrapped_socketpair)
+    monkeypatch.setattr(socket.socket, "connect", _guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", _forbidden)
+    monkeypatch.setattr(socket, "create_connection", _forbidden)
+    monkeypatch.setattr(socket, "getaddrinfo", _forbidden)
+
+
+def _make_mock_env(db_path: Path) -> EnvSettings:
+    return EnvSettings(
+        mock_mode=True,
+        odds_api_key=SecretStr(SECRET_ODDS),
+        gemini_api_key=SecretStr(SECRET_GEMINI),
+        api_basketball_key=SecretStr(SECRET_BASKET),
+        sqlite_db_path=db_path,
+    )
+
+
+def _render_via_node(payload: dict[str, Any]) -> str:
+    script = """
+import {
+  renderAnalysisPanel,
+  renderImmutableSnapshot,
+  renderLeagueBoardAndGate,
+  renderMetricsAndCalibration,
+  renderSystemStatusBar,
+} from './frontend/js/renderers.mjs';
+let raw = '';
+for await (const chunk of process.stdin) { raw += chunk; }
+const data = JSON.parse(raw);
+const out = [
+  renderSystemStatusBar(data.systemStatus),
+  renderLeagueBoardAndGate(data.leagueStatus),
+  renderAnalysisPanel(data.analysis),
+  renderImmutableSnapshot(data.snapshot),
+  renderMetricsAndCalibration(data.metrics),
+].join('\\n');
+process.stdout.write(out);
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        input=json.dumps(payload),
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=str(REPO_ROOT),
+        check=True,
+        timeout=15,
+    )
+    return proc.stdout
+
+
+def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
+    db_path = tmp_path / "web_e2e.db"
+    container = build_runtime_container(_make_mock_env(db_path))
+    app = create_web_app(container)
+    client = TestClient(app, raise_server_exceptions=False)
+    as_of_iso = format_utc_iso(MOCK_CLOCK_UTC)
+
+    # Static shell, headers, MIME types, and zero secrets
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    assert "text/html" in r_index.headers["content-type"]
+    assert r_index.headers["content-security-policy"] == CSP_HEADER
+    assert r_index.headers["x-content-type-options"] == "nosniff"
+    assert r_index.headers["referrer-policy"] == "no-referrer"
+    assert r_index.headers["x-frame-options"] == "DENY"
+    assert r_index.headers["cache-control"] == "no-store"
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in r_index.text
+
+    r_css = client.get("/assets/styles.css")
+    assert r_css.status_code == 200
+    assert "text/css" in r_css.headers["content-type"]
+
+    for name in JS_FILES:
+        r_js = client.get(f"/assets/js/{name}")
+        assert r_js.status_code == 200
+        assert "javascript" in r_js.headers["content-type"]
+        for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+            assert secret not in r_js.text
+
+    # 1. GET /system/status
+    r_sys = client.get("/api/v1/system/status")
+    assert r_sys.status_code == 200
+    sys_json = r_sys.json()
+    assert sys_json["mock_mode"] is True
+    assert len(sys_json["providers"]) == 4
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in r_sys.text
+
+    # 2. GET /leagues
+    r_leagues = client.get("/api/v1/leagues")
+    assert r_leagues.status_code == 200
+    leagues_json = r_leagues.json()
+    assert len(leagues_json) == 3
+    assert all(entry["readiness_status"] == "EN_PRUEBAS" for entry in leagues_json)
+
+    # 3. GET /leagues/nba/status
+    r_status = client.get(f"/api/v1/leagues/nba/status?as_of_utc={as_of_iso}")
+    assert r_status.status_code == 200
+    status_json = r_status.json()
+    assert status_json["go_live_gate"]["readiness_status"] == "EN_PRUEBAS"
+
+    # 4. POST /leagues/nba/analyze/slate (including alternate lines)
+    r_slate = client.post(
+        "/api/v1/leagues/nba/analyze/slate",
+        json={"as_of_utc": as_of_iso, "include_alternates": True},
+    )
+    assert r_slate.status_code == 200
+    slate_json = r_slate.json()
+    assert slate_json["games_analyzed"] == 3
+    assert slate_json["total_signals"] >= 6
+
+    # 5. POST /leagues/euroleague/analyze/game (cached model & league isolation)
+    r_euro = client.post(
+        "/api/v1/leagues/euroleague/analyze/game",
+        json={
+            "game_id": "euroleague-web-1",
+            "as_of_utc": as_of_iso,
+            "news_text": "Plantilla completa.",
+        },
+    )
+    assert r_euro.status_code == 200
+    assert r_euro.json()["league_id"] == "euroleague"
+
+    # Second call exercises cached model branch cleanly
+    r_euro_2 = client.post(
+        "/api/v1/leagues/euroleague/analyze/game",
+        json={
+            "game_id": "euroleague-web-2",
+            "as_of_utc": as_of_iso,
+            "news_text": "Duda titular.",
+        },
+    )
+    assert r_euro_2.status_code == 200
+
+    # 6. POST /leagues/nba/gemini/manual-audit (valid PNG + 409 non-override guard)
+    r_manual = client.post(
+        "/api/v1/leagues/nba/gemini/manual-audit",
+        data={
+            "game_id": "nba-web-1",
+            "home_team": "Team NBA-T01",
+            "away_team": "Team NBA-T02",
+            "tipoff_utc": "2027-07-17T19:00:00.000000Z",
+            "as_of_utc": as_of_iso,
+            "news_text": "Revision manual.",
+            "math_passed": "false",
+            "manual_override": "true",
+        },
+        files={"image": ("lineup.png", VALID_PNG, "image/png")},
+    )
+    assert r_manual.status_code == 200
+    assert r_manual.json()["audit"]["verdict"] == "DESCARTAR"
+
+    r_409 = client.post(
+        "/api/v1/leagues/nba/gemini/manual-audit",
+        data={
+            "game_id": "nba-web-1",
+            "home_team": "Team NBA-T01",
+            "away_team": "Team NBA-T02",
+            "tipoff_utc": "2027-07-17T19:00:00.000000Z",
+            "as_of_utc": as_of_iso,
+            "news_text": "Bloqueado.",
+            "math_passed": "false",
+            "manual_override": "false",
+        },
+    )
+    assert r_409.status_code == 409
+
+    # 7. GET /leagues/nba/signals
+    r_sigs = client.get(f"/api/v1/leagues/nba/signals?as_of_utc={as_of_iso}")
+    assert r_sigs.status_code == 200
+    sigs = r_sigs.json()["signals"]
+    assert len(sigs) >= 6
+    sig_id = sigs[0]["signal_id"]
+
+    # 8. GET /leagues/nba/signals/{signal_id}
+    r_sig = client.get(f"/api/v1/leagues/nba/signals/{sig_id}")
+    assert r_sig.status_code == 200
+    snap_json = r_sig.json()
+
+    # 9. POST /leagues/nba/signals/{signal_id}/settle (tie -> 422, valid -> 200)
+    settle_iso = format_utc_iso(MOCK_CLOCK_UTC + timedelta(hours=6))
+    r_tie = client.post(
+        f"/api/v1/leagues/nba/signals/{sig_id}/settle",
+        json={"home_score": 100, "away_score": 100, "settled_at_utc": settle_iso},
+    )
+    assert r_tie.status_code == 422
+
+    r_settle = client.post(
+        f"/api/v1/leagues/nba/signals/{sig_id}/settle",
+        json={"home_score": 112, "away_score": 104, "settled_at_utc": settle_iso},
+    )
+    assert r_settle.status_code == 200
+    settled_json = r_settle.json()
+    assert settled_json["settlement_outcome"] is not None
+
+    # 10. GET /leagues/nba/metrics (10 bins)
+    metrics_cutoff = format_utc_iso(MOCK_CLOCK_UTC + timedelta(hours=7))
+    r_metrics = client.get(f"/api/v1/leagues/nba/metrics?as_of_utc={metrics_cutoff}")
+    assert r_metrics.status_code == 200
+    metrics_json = r_metrics.json()
+    assert len(metrics_json["calibration_bins"]) == 10
+
+    # 11. POST /leagues/nba/calibration-review (still EN_PRUEBAS without 200 signals)
+    r_rev = client.post(
+        "/api/v1/leagues/nba/calibration-review",
+        json={
+            "calibration_reviewed": True,
+            "reviewer_note": "Smoke E2E review",
+            "reviewed_at_utc": as_of_iso,
+        },
+    )
+    assert r_rev.status_code == 200
+    r_after = client.get(f"/api/v1/leagues/nba/status?as_of_utc={metrics_cutoff}")
+    assert r_after.json()["go_live_gate"]["readiness_status"] == "EN_PRUEBAS"
+
+    # Real backend JSON piped into pure ESM renderers in Node
+    rendered = _render_via_node(
+        {
+            "systemStatus": sys_json,
+            "leagueStatus": status_json,
+            "analysis": slate_json,
+            "snapshot": snap_json,
+            "metrics": metrics_json,
+        }
+    )
+    assert "MOCK_MODE ACTIVO" in rendered
+    assert "EN_PRUEBAS" in rendered
+    assert "Snapshot inmutable" in rendered
+    assert "<svg " in rendered
+    assert "<input" not in rendered
+    assert "<textarea" not in rendered
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in rendered
+
+
+def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> None:
+    db_path = tmp_path / "idempotent.db"
+    c1 = build_runtime_container(_make_mock_env(db_path))
+    m1 = c1.model_provider(LeagueId.NBA, MOCK_CLOCK_UTC)
+    count_1 = len(c1.stats_repo.list_completed_games(league_id=LeagueId.NBA, as_of_utc=MOCK_CLOCK_UTC))
+
+    # Second startup on the exact same SQLite DB must be idempotent
+    c2 = build_runtime_container(_make_mock_env(db_path))
+    m2 = c2.model_provider(LeagueId.NBA, MOCK_CLOCK_UTC)
+    count_2 = len(c2.stats_repo.list_completed_games(league_id=LeagueId.NBA, as_of_utc=MOCK_CLOCK_UTC))
+    assert count_1 == count_2 and count_1 > 0
+    assert m1.model_version == m2.model_version
+
+    # Path traversal blocked by StaticFiles
+    client = TestClient(create_web_app(c2), raise_server_exceptions=False)
+    for bad_path in ("/assets/../.env", "/assets/..%2f.env", "/assets/%2e%2e/pyproject.toml"):
+        resp = client.get(bad_path)
+        assert resp.status_code == 404
+
+    # MOCK_MODE=false without API keys fails closed
+    with pytest.raises(SecretConfigurationError):
+        build_runtime_container(
+            EnvSettings(mock_mode=False, sqlite_db_path=tmp_path / "live_nokeys.db")
+        )
+
+    # MOCK_MODE=false with keys has zero mock fallback -> 503 model_unavailable
+    live_container = build_runtime_container(
+        EnvSettings(
+            mock_mode=False,
+            odds_api_key=SecretStr(SECRET_ODDS),
+            gemini_api_key=SecretStr(SECRET_GEMINI),
+            api_basketball_key=SecretStr(SECRET_BASKET),
+            sqlite_db_path=tmp_path / "live_keys.db",
+        )
+    )
+    assert live_container.games_provider(LeagueId.NBA, MOCK_CLOCK_UTC) == ()
+    with pytest.raises(ModelUnavailableError):
+        live_container.model_provider(LeagueId.NBA, MOCK_CLOCK_UTC)
+
+    live_client = TestClient(create_web_app(live_container), raise_server_exceptions=False)
+    r_live = live_client.get("/api/v1/system/status")
+    assert r_live.status_code == 200
+    assert r_live.json()["mock_mode"] is False
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in r_live.text
+
+    r_slate_live = live_client.post(
+        "/api/v1/leagues/nba/analyze/slate",
+        json={"as_of_utc": format_utc_iso(MOCK_CLOCK_UTC)},
+    )
+    # Without keys valid upstream, live odds client hits blocked network -> clean 502 (never mock!)
+    assert r_slate_live.status_code in (500, 502, 503)
+
+
+def test_t08_static_hygiene_backend_web_and_frontend() -> None:
+    py_forbidden = (
+        "TODO",
+        "FIXME",
+        "NotImplementedError",
+        "except:",
+        "dotenv",
+        "os.environ",
+    )
+    py_files = sorted(WEB_DIR.rglob("*.py"))
+    assert len(py_files) == 3
+    for path in py_files:
+        source = path.read_text(encoding="utf-8")
+        for token in py_forbidden:
+            assert token not in source, f"Forbidden token {token!r} in {path}"
+        tree = ast.parse(source, filename=str(path))
+        for node in ast.walk(tree):
+            assert not isinstance(node, ast.Pass), f"Forbidden pass statement in {path}"
+
+    fe_forbidden = (
+        "GEMINI_API_KEY",
+        "ODDS_API_KEY",
+        "API_BASKETBALL_KEY",
+        ".env",
+        "http://",
+        "https://",
+        "eval(",
+        "new Function",
+        "style=",
+        "TODO",
+        "FIXME",
+        "@import",
+    )
+    verb_re = re.compile(r"\b(PUT|PATCH|DELETE)\b")
+    inline_script_re = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
+    fe_files = sorted(p for p in FRONTEND_DIR.rglob("*") if p.is_file())
+    assert len(fe_files) == 9
+    for path in fe_files:
+        text = path.read_text(encoding="utf-8")
+        for token in fe_forbidden:
+            assert token not in text, f"Forbidden token {token!r} in {path}"
+        assert verb_re.search(text) is None, f"Forbidden HTTP verb in {path}"
+        if path.suffix == ".html":
+            assert inline_script_re.search(text) is None, f"Inline script in {path}"

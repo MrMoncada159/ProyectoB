@@ -1,0 +1,47 @@
+{
+  "nba-web-1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"Rotacion principal confirmada sin bajas ni alertas de descanso.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "nba-web-2": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Alero titular\",\"team_side\":\"home\",\"status\":\"questionable\",\"impact_note\":\"Decision previa al salto inicial tras molestias musculares.\"}],\"load_management_risk\":\"medium\",\"red_flags\":[\"Starter questionable prior to tipoff\"],\"qualitative_flag\":\"caution\",\"summary\":\"Titular en duda; se recomienda revision manual antes de confirmar.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "nba-web-3": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Base titular\",\"team_side\":\"home\",\"status\":\"out\",\"impact_note\":\"Descartado por protocolo de descanso de ultima hora.\"}],\"load_management_risk\":\"high\",\"red_flags\":[\"Primary playmaker ruled out late\"],\"qualitative_flag\":\"block\",\"summary\":\"Baja critica confirmada de ultimo minuto; senal bloqueada cualitativamente.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

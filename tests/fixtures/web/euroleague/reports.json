@@ -1,0 +1,47 @@
+{
+  "euroleague-web-1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"Plantilla completa disponible sin alertas de carga en Euroliga.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "euroleague-web-2": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Ala-pivot titular\",\"team_side\":\"away\",\"status\":\"questionable\",\"impact_note\":\"Evaluado antes del partido por sobrecarga tras doble jornada.\"}],\"load_management_risk\":\"medium\",\"red_flags\":[\"Double-round travel fatigue\"],\"qualitative_flag\":\"caution\",\"summary\":\"Riesgo moderado por doble jornada; se recomienda revision manual.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "euroleague-web-3": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Escolta titular\",\"team_side\":\"home\",\"status\":\"out\",\"impact_note\":\"No convocado por lesion de tobillo.\"}],\"load_management_risk\":\"high\",\"red_flags\":[\"Primary scorer ruled out late\"],\"qualitative_flag\":\"block\",\"summary\":\"Ausencia confirmada del anotador principal; bloqueado cualitativamente.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

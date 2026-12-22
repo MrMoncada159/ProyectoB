@@ -1,0 +1,50 @@
+[
+  {
+    "league_id": "nba",
+    "game_id": "nba-web-1",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T19:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NBA-T01",
+    "home_team_name": "Team NBA-T01",
+    "away_team_id": "NBA-T02",
+    "away_team_name": "Team NBA-T02",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "nba",
+    "game_id": "nba-web-2",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T20:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NBA-T03",
+    "home_team_name": "Team NBA-T03",
+    "away_team_id": "NBA-T04",
+    "away_team_name": "Team NBA-T04",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  },
+  {
+    "league_id": "nba",
+    "game_id": "nba-web-3",
+    "season": "2026-2027",
+    "tipoff_utc": "2027-07-17T21:00:00.000000Z",
+    "status": "scheduled",
+    "home_team_id": "NBA-T05",
+    "home_team_name": "Team NBA-T05",
+    "away_team_id": "NBA-T06",
+    "away_team_name": "Team NBA-T06",
+    "is_neutral_site": false,
+    "home_score": null,
+    "away_score": null,
+    "overtime_periods": 0,
+    "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+  }
+]

@@ -1,0 +1,47 @@
+{
+  "ncaab-web-1": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[],\"load_management_risk\":\"low\",\"red_flags\":[],\"qualitative_flag\":\"clear\",\"summary\":\"Quinteto titular confirmado sin alertas de elegibilidad ni lesiones.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "ncaab-web-2": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Pivot titular\",\"team_side\":\"home\",\"status\":\"questionable\",\"impact_note\":\"Pendiente de prueba de calentamiento.\"}],\"load_management_risk\":\"medium\",\"red_flags\":[\"Starter warming up as game-time decision\"],\"qualitative_flag\":\"caution\",\"summary\":\"Duda en rotacion interior; se requiere revision manual.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "ncaab-web-3": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "{\"key_injuries\":[{\"player_name\":\"Base titular\",\"team_side\":\"away\",\"status\":\"out\",\"impact_note\":\"Suspendido para este encuentro.\"}],\"load_management_risk\":\"high\",\"red_flags\":[\"Key guard suspended for matchup\"],\"qualitative_flag\":\"block\",\"summary\":\"Baja por suspension confirmada; bloqueado cualitativamente.\"}"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

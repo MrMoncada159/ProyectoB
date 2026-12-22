@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  renderAnalysisPanel,
+  renderErrorBanner,
+  renderImmutableSnapshot,
+  renderLeagueBoardAndGate,
+  renderLeagueSelector,
+  renderManualGeminiResult,
+  renderMetricsAndCalibration,
+  renderSignalsHistory,
+  renderSystemStatusBar,
+} from "../../frontend/js/renderers.mjs";
+import { createInitialState, reduceState } from "../../frontend/js/state.mjs";
+
+const XSS = `<script>alert("xss")</script><img src=x onerror=alert(1)>`;
+
+describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..07)", () => {
+  it("purges every league-scoped slice on SELECT_LEAGUE (E16, INV-UI-07)", () => {
+    let state = createInitialState();
+    state = reduceState(state, { type: "SET_BUSY", payload: true });
+    state = reduceState(state, {
+      type: "SET_SYSTEM_STATUS",
+      payload: { server_time_utc: "2027-07-17T16:00:00.000000Z" },
+    });
+    state = reduceState(state, { type: "SET_LEAGUES", payload: [{ config: { league_id: "nba" } }] });
+    state = reduceState(state, { type: "SET_AS_OF_UTC", payload: "2027-07-17T16:00:00Z" });
+    state = reduceState(state, { type: "SET_LEAGUE_STATUS", payload: { league_id: "nba" } });
+    state = reduceState(state, { type: "SET_ANALYSIS", payload: { warnings: ["w1"] } });
+    state = reduceState(state, { type: "ADD_WARNING", payload: "w2" });
+    state = reduceState(state, { type: "ADD_WARNING", payload: "w2" });
+    state = reduceState(state, { type: "ADD_WARNING", payload: "" });
+    state = reduceState(state, { type: "SET_MANUAL_AUDIT", payload: { audit_id: 1 } });
+    state = reduceState(state, { type: "SET_SIGNALS", payload: { signals: [] } });
+    state = reduceState(state, { type: "SET_SELECTED_SIGNAL", payload: { signal_id: 1 } });
+    state = reduceState(state, { type: "SET_METRICS", payload: { total_signals: 1 } });
+    state = reduceState(state, { type: "SET_ERROR", payload: { errorCode: "x", message: "m" } });
+    state = reduceState(state, { type: "CLEAR_ERROR" });
+
+    assert.equal(state.leagueWarnings.length, 2);
+    assert.equal(Object.isFrozen(state), true);
+
+    const unchanged = reduceState(state, { type: "SELECT_LEAGUE", payload: "invalid" });
+    assert.equal(unchanged, state);
+    assert.equal(reduceState(state, { type: "NOOP" }), state);
+
+    const switched = reduceState(state, { type: "SELECT_LEAGUE", payload: "euroleague" });
+    assert.equal(switched.activeLeagueId, "euroleague");
+    assert.equal(switched.leagueStatus, null);
+    assert.equal(switched.lastAnalysis, null);
+    assert.equal(switched.lastManualAudit, null);
+    assert.equal(switched.signalsResponse, null);
+    assert.equal(switched.selectedSignal, null);
+    assert.equal(switched.metrics, null);
+    assert.equal(switched.leagueWarnings.length, 0);
+  });
+
+  it("renders MOCK_MODE, Hard Cap, and stale warnings safely escaped (E01, E02, E03, E06)", () => {
+    assert.equal(renderSystemStatusBar(null).includes("Cargando"), true);
+    const html = renderSystemStatusBar(
+      {
+        mock_mode: true,
+        server_time_utc: "2027-07-17T16:00:00.000000Z",
+        usage_date_utc: "2027-07-17",
+        api_version: "1.0.0",
+        providers: [
+          { provider: "odds_api", used: 50, limit: 50, remaining: 0, cap_reached: true },
+          { provider: "gemini_api", used: 3, limit: 30, remaining: 27, cap_reached: false },
+        ],
+        warnings: [`Daily hard cap reached ${XSS}`],
+      },
+      ["Serving stale cache fallback"]
+    );
+    assert.equal(html.includes("MOCK_MODE ACTIVO"), true);
+    assert.equal(html.includes("HARD CAP ALCANZADO"), true);
+    assert.equal(html.includes("warn-strong"), true);
+    assert.equal(html.includes("<script>"), false);
+    assert.equal(html.includes("&lt;script&gt;"), true);
+
+    const liveHtml = renderSystemStatusBar({
+      mock_mode: false,
+      providers: [],
+      warnings: [],
+    });
+    assert.equal(liveHtml.includes("MODO REAL"), true);
+  });
+
+  it("renders league selector and Go-Live Gate fail-closed (E05)", () => {
+    assert.equal(renderLeagueSelector([], "nba").includes("Sin ligas"), true);
+    const sel = renderLeagueSelector(
+      [
+        { config: { league_id: "nba" }, readiness_status: "EN_PRUEBAS" },
+        { config: { league_id: "euroleague" }, readiness_status: "LISTA_PARA_OPERAR" },
+      ],
+      "nba"
+    );
+    assert.equal(sel.includes("is-active"), true);
+    assert.equal(sel.includes("Euroliga"), true);
+
+    assert.equal(renderLeagueBoardAndGate(null).includes("Selecciona una liga"), true);
+    const board = renderLeagueBoardAndGate({
+      league_id: "nba",
+      config: {
+        league_id: "nba",
+        regulation_minutes: 48,
+        distribution: "student_t",
+        df: 8.0,
+        max_sigma_spread: 14.5,
+        max_sigma_total: 19.0,
+        min_ev_pct: 2.0,
+        max_drawdown_fraction: 0.15,
+        stake_limits: {
+          kelly_fraction: 0.25,
+          max_stake_fraction: 0.02,
+          max_daily_exposure_fraction: 0.06,
+        },
+        alt_line_min_prob: 0.7,
+        alt_line_min_ev_pct: 2.5,
+      },
+      go_live_gate: {
+        readiness_status: "LISTA_PARA_OPERAR",
+        settled_signals: 12,
+        min_signals_required: 200,
+        min_signals_met: false,
+        mean_clv_pct: 1.2,
+        positive_clv_met: true,
+        model_log_loss: 0.61,
+        market_log_loss: 0.63,
+        beats_market_logloss_met: true,
+        calibration_reviewed: false,
+        blocking_reasons: [`Need 200 ${XSS}`],
+      },
+    });
+    assert.equal(board.includes("EN_PRUEBAS"), true);
+    assert.equal(board.includes("Inconsistencia en Gate"), true);
+    assert.equal(board.includes("<script>"), false);
+  });
+
+  it("renders main vs alternate analysis, untrusted verdict, and manual Gemini result (E04, E06)", () => {
+    assert.equal(renderAnalysisPanel(null).includes("Ejecuta un analisis"), true);
+    const html = renderAnalysisPanel({
+      games_analyzed: 1,
+      total_signals: 2,
+      approved_signals: 1,
+      daily_exposure_used_fraction: 0.02,
+      warnings: [`warn ${XSS}`],
+      game_results: [
+        {
+          signals: [
+            {
+              signal_id: 10,
+              game_id: "nba-web-1",
+              tipoff_utc: "2027-07-17T19:00:00.000000Z",
+              market: "spread",
+              is_alternate: false,
+              selection: "home",
+              line: -4.5,
+              bookmaker_key: "pinnacle",
+              decimal_odds: 3.4,
+              model_prob: 0.45,
+              fair_odds: 2.22,
+              ev_pct: 53.0,
+              recommended_stake_pct: 2.0,
+              stake_pct: 0.0,
+              breakers: [],
+              verdict: "BOGUS",
+            },
+            {
+              signal_id: 11,
+              game_id: "nba-web-1",
+              tipoff_utc: "2027-07-17T19:00:00.000000Z",
+              market: "total",
+              is_alternate: true,
+              selection: "over",
+              line: 208.5,
+              bookmaker_key: "pinnacle",
+              decimal_odds: 1.34,
+              model_prob: 0.8,
+              fair_odds: 1.25,
+              ev_pct: 7.2,
+              recommended_stake_pct: 1.1,
+              stake_pct: 1.1,
+              breakers: ["ev_below_min"],
+              verdict: "APROBAR",
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(html.includes("Lineas principales"), true);
+    assert.equal(html.includes("Lineas alternativas"), true);
+    assert.equal(html.includes("Valor no confiable"), true);
+    assert.equal(html.includes("REVISION_MANUAL"), true);
+    assert.equal(html.includes("APROBAR"), true);
+    assert.equal(html.includes("(rec. 2.00%)"), true);
+    assert.equal(html.includes("<script>"), false);
+
+    assert.equal(renderManualGeminiResult(null).includes("manual_gemini_audits"), true);
+    const manualHtml = renderManualGeminiResult({
+      audit: {
+        audit_id: 3,
+        game_id: "nba-web-1",
+        math_passed: false,
+        manual_override: true,
+        verdict: "DESCARTAR",
+        created_at_utc: "2027-07-17T16:00:00.000000Z",
+        warnings_json: "[]",
+        gemini_json: JSON.stringify({ summary: XSS }),
+      },
+    });
+    assert.equal(manualHtml.includes("DESCARTAR"), true);
+    assert.equal(manualHtml.includes("<script>"), false);
+
+    // Single-game GameAnalysisResult shape (direct signals array) + empty alternate lines + live gate
+    const singleGameHtml = renderAnalysisPanel({
+      game_id: "nba-web-2",
+      model_version: "nba-v1",
+      critical_data_complete: false,
+      signals: [],
+    });
+    assert.equal(singleGameHtml.includes("Datos criticos completos: No"), true);
+    assert.equal(singleGameHtml.includes("Sin lineas emitidas"), true);
+
+    const liveBoard = renderLeagueBoardAndGate({
+      league_id: "euroleague",
+      config: {
+        league_id: "euroleague",
+        regulation_minutes: 40,
+        distribution: "normal",
+        df: null,
+        max_sigma_spread: 12.0,
+        max_sigma_total: 16.0,
+        min_ev_pct: 2.0,
+        max_drawdown_fraction: 0.15,
+        stake_limits: { kelly_fraction: 0.25, max_stake_fraction: 0.02, max_daily_exposure_fraction: 0.06 },
+        alt_line_min_prob: null,
+        alt_line_min_ev_pct: null,
+      },
+      go_live_gate: {
+        readiness_status: "LISTA_PARA_OPERAR",
+        settled_signals: 210,
+        min_signals_required: 200,
+        min_signals_met: true,
+        mean_clv_pct: 1.5,
+        positive_clv_met: true,
+        model_log_loss: 0.58,
+        market_log_loss: 0.62,
+        beats_market_logloss_met: true,
+        calibration_reviewed: true,
+        blocking_reasons: [],
+      },
+    });
+    assert.equal(liveBoard.includes("LISTA_PARA_OPERAR"), true);
+    assert.equal(liveBoard.includes("Deshabilitado"), true);
+    assert.equal(liveBoard.includes("Sin motivos de bloqueo"), true);
+  });
+
+  it("renders read-only snapshot, history, metrics, calibration, and errors (E11, E12, INV-UI-06)", () => {
+    assert.equal(renderSignalsHistory(null).includes("No hay senales"), true);
+    const openSig = {
+      signal_id: 1,
+      league_id: "nba",
+      game_id: "nba-web-1",
+      odds_event_id: "ev-1",
+      as_of_utc: "2027-07-17T16:00:00.000000Z",
+      usage_date_utc: "2027-07-17",
+      tipoff_utc: "2027-07-17T19:00:00.000000Z",
+      market: "spread",
+      is_alternate: false,
+      selection: "home",
+      line: -4.5,
+      bookmaker_key: "pinnacle",
+      decimal_odds: 2.0,
+      model_version: "nba-v1",
+      model_prob: 0.55,
+      fair_odds: 1.82,
+      market_fair_prob: 0.5,
+      ev_pct: 10.0,
+      recommended_stake_pct: 1.25,
+      stake_pct: 1.25,
+      breakers: [],
+      verdict: "APROBAR",
+      closing_odds: null,
+      closing_fair_odds: null,
+      clv_pct: null,
+      home_score: null,
+      away_score: null,
+      settlement_outcome: null,
+      pnl_units: null,
+      settled_at_utc: null,
+      features_json: '{"a":1}',
+      raw_odds_json: '{"b":2}',
+      gemini_json: JSON.stringify({ summary: XSS }),
+    };
+    const settledSig = {
+      ...openSig,
+      signal_id: 2,
+      home_score: 110,
+      away_score: 100,
+      settlement_outcome: "win",
+      pnl_units: 1.25,
+      settled_at_utc: "2027-07-17T22:00:00.000000Z",
+    };
+
+    const history = renderSignalsHistory({
+      as_of_utc: "2027-07-17T16:00:00.000000Z",
+      signals: [openSig, settledSig],
+    });
+    assert.equal(history.includes('data-action="prefill-settle" data-signal-id="1"'), true);
+    assert.equal(history.includes('data-action="prefill-settle" data-signal-id="2"'), false);
+
+    assert.equal(renderImmutableSnapshot(null).includes("Selecciona"), true);
+    const snap = renderImmutableSnapshot(settledSig);
+    assert.equal(snap.includes("Snapshot inmutable #2 — Solo lectura"), true);
+    assert.equal(snap.includes("<input"), false);
+    assert.equal(snap.includes("<textarea"), false);
+    assert.equal(snap.includes("<select"), false);
+    assert.equal(snap.includes("<script>"), false);
+
+    assert.equal(renderMetricsAndCalibration(null).includes("Sin metricas"), true);
+    const metricsHtml = renderMetricsAndCalibration({
+      total_signals: 1,
+      open_approved_signals: 0,
+      settled_approved_signals: 1,
+      wins: 1,
+      half_wins: 0,
+      pushes: 0,
+      half_losses: 0,
+      losses: 0,
+      mean_clv_pct: 2.0,
+      clv_sample_size: 1,
+      yield_pct: 100.0,
+      total_pnl_units: 1.25,
+      total_staked_units: 1.25,
+      current_equity_units: 101.25,
+      peak_equity_units: 101.25,
+      current_drawdown_fraction: 0,
+      max_drawdown_fraction: 0,
+      daily_exposure_used_fraction: 0.0125,
+      model_log_loss: 0.59,
+      market_log_loss: 0.69,
+      ece: 0.05,
+      calibration_bins: [
+        {
+          bin_index: 5,
+          bin_lower: 0.5,
+          bin_upper: 0.6,
+          count: 1,
+          weight_sum: 1.0,
+          mean_predicted_prob: 0.55,
+          empirical_win_rate: 1.0,
+          abs_gap: 0.45,
+        },
+      ],
+    });
+    assert.equal(metricsHtml.includes("<svg "), true);
+    assert.equal(metricsHtml.includes("50%–60%"), true);
+
+    assert.equal(renderErrorBanner(null), "");
+    const errHtml = renderErrorBanner({ errorCode: "boom", message: XSS });
+    assert.equal(errHtml.includes("boom"), true);
+    assert.equal(errHtml.includes("<script>"), false);
+  });
+});
