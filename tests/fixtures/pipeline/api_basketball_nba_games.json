@@ -1,0 +1,56 @@
+{
+  "response": [
+    {
+      "id": 415001,
+      "date": "2025-01-10T21:30:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 139, "name": "Denver Nuggets"},
+        "away": {"id": 145, "name": "Los Angeles Lakers"}
+      },
+      "scores": {
+        "home": {"total": 110, "over_time": null},
+        "away": {"total": 102, "over_time": null}
+      }
+    },
+    {
+      "id": 415999,
+      "date": "2027-02-01T01:00:00+00:00",
+      "status": {"short": "NS"},
+      "teams": {
+        "home": {"id": 133, "name": "Boston Celtics"},
+        "away": {"id": 145, "name": "Los Angeles Lakers"}
+      },
+      "scores": {
+        "home": {"total": null, "over_time": null},
+        "away": {"total": null, "over_time": null}
+      }
+    },
+    {
+      "id": 415777,
+      "date": "2025-02-16T20:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 7322, "name": "Candace's Rising Stars"},
+        "away": {"id": 7323, "name": "Chuck's Global Stars"}
+      },
+      "scores": {
+        "home": {"total": 40, "over_time": null},
+        "away": {"total": 35, "over_time": null}
+      }
+    },
+    {
+      "id": 415888,
+      "date": "not-a-date",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 132, "name": "Atlanta Hawks"},
+        "away": {"id": 133, "name": "Boston Celtics"}
+      },
+      "scores": {
+        "home": {"total": 100, "over_time": null},
+        "away": {"total": 99, "over_time": null}
+      }
+    }
+  ]
+}

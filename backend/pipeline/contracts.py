@@ -1,0 +1,233 @@
+"""Strict immutable Pydantic v2 contracts for Spec 08 live pipeline."""
+
+from collections.abc import Mapping
+import hashlib
+import json
+from typing import Literal, Self
+
+from pydantic import BaseModel, Field, model_validator
+
+from backend.adapters.env_settings import ExternalProvider
+from backend.adapters.stats_contracts import AdapterWarning, UtcDatetime
+from backend.core_math import STRICT
+from backend.leagues import LeagueId
+from backend.modeling import FittedProjectionModel, WalkForwardReport
+
+
+def compute_canonical_payload_sha256(payload_dict: Mapping[str, object]) -> str:
+    """Compute deterministic lowercase SHA-256 hex digest of a JSON-ready mapping."""
+    canonical = json.dumps(
+        dict(payload_dict),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class CanonicalTeamEntry(BaseModel):
+    """Immutable cross-provider identifier mapping for one official NBA franchise."""
+
+    model_config = STRICT
+
+    api_basketball_team_id: str = Field(pattern=r"^[0-9]+$")
+    stats_nba_team_id: str = Field(pattern=r"^[0-9]+$")
+    tricode: str = Field(pattern=r"^[A-Z]{3}$")
+    canonical_name: str = Field(min_length=3, max_length=64)
+
+
+class _PersistedModelPayload(BaseModel):
+    """Internal unsigned payload used to compute artifact_sha256 deterministically."""
+
+    model_config = STRICT
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    model: FittedProjectionModel
+    walk_forward_report: WalkForwardReport
+    quality_gate_passed: bool
+    allow_below_baseline_override: bool = False
+    persisted_at_utc: UtcDatetime
+
+
+class PersistedModelArtifact(BaseModel):
+    """Signed immutable envelope persisted to data/models/{league_id}.json."""
+
+    model_config = STRICT
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    model: FittedProjectionModel
+    walk_forward_report: WalkForwardReport
+    quality_gate_passed: bool
+    allow_below_baseline_override: bool = False
+    persisted_at_utc: UtcDatetime
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _validate_integrity(self) -> Self:
+        if self.model.league_id is not self.league_id:
+            raise ValueError("model.league_id must match artifact league_id")
+        if self.walk_forward_report.league_id is not self.league_id:
+            raise ValueError("walk_forward_report.league_id must match artifact league_id")
+        if self.model.season != self.season:
+            raise ValueError("model.season must match artifact season")
+        if self.walk_forward_report.season != self.season:
+            raise ValueError("walk_forward_report.season must match artifact season")
+        if self.quality_gate_passed != self.walk_forward_report.beats_baseline:
+            raise ValueError(
+                "quality_gate_passed must equal walk_forward_report.beats_baseline"
+            )
+        if not self.quality_gate_passed and not self.allow_below_baseline_override:
+            raise ValueError(
+                "Cannot persist model below baseline without allow_below_baseline_override=True"
+            )
+        if self.model.fit_as_of_utc != self.walk_forward_report.evaluation_as_of_utc:
+            raise ValueError(
+                "model.fit_as_of_utc must equal walk_forward_report.evaluation_as_of_utc"
+            )
+        unsigned = self.model_dump(mode="json", exclude={"artifact_sha256"})
+        expected = compute_canonical_payload_sha256(unsigned)
+        if self.artifact_sha256 != expected:
+            raise ValueError(
+                f"artifact_sha256 mismatch: expected {expected}, got {self.artifact_sha256}"
+            )
+        return self
+
+    @classmethod
+    def build(
+        cls,
+        *,
+        league_id: LeagueId,
+        season: str,
+        model: FittedProjectionModel,
+        walk_forward_report: WalkForwardReport,
+        allow_below_baseline_override: bool,
+        persisted_at_utc: UtcDatetime,
+    ) -> Self:
+        """Construct and SHA-256-sign a validated PersistedModelArtifact."""
+        payload = _PersistedModelPayload(
+            league_id=league_id,
+            season=season,
+            model=model,
+            walk_forward_report=walk_forward_report,
+            quality_gate_passed=walk_forward_report.beats_baseline,
+            allow_below_baseline_override=allow_below_baseline_override,
+            persisted_at_utc=persisted_at_utc,
+        )
+        digest = compute_canonical_payload_sha256(payload.model_dump(mode="json"))
+        return cls(
+            schema_version=payload.schema_version,
+            league_id=payload.league_id,
+            season=payload.season,
+            model=payload.model,
+            walk_forward_report=payload.walk_forward_report,
+            quality_gate_passed=payload.quality_gate_passed,
+            allow_below_baseline_override=payload.allow_below_baseline_override,
+            persisted_at_utc=payload.persisted_at_utc,
+            artifact_sha256=digest,
+        )
+
+
+class IngestionBatchReport(BaseModel):
+    """Structured audit summary of one historical or schedule ingestion run."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    provider: ExternalProvider
+    from_cache_only: bool
+    http_calls_made: int = Field(ge=0)
+    games_upserted: int = Field(ge=0)
+    box_score_pairs_upserted: int = Field(ge=0)
+    records_discarded: int = Field(ge=0)
+    tipoff_fallback_count: int = Field(default=0, ge=0)
+    remaining_missing_box_scores: int = Field(default=0, ge=0)
+    hard_cap_blocked: bool = False
+    partial: bool = False
+    warnings: tuple[AdapterWarning, ...] = ()
+
+
+class TrainingCliReport(BaseModel):
+    """Structured audit summary emitted after offline walk-forward training."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    model_version: str = Field(min_length=1, max_length=128)
+    fit_as_of_utc: UtcDatetime
+    trained_through_utc: UtcDatetime
+    n_train_games: int = Field(ge=1)
+    n_eligible: int = Field(ge=1)
+    n_folds: int = Field(ge=1)
+    spread_nll_improvement: float
+    spread_crps_improvement: float
+    total_nll_improvement: float
+    total_crps_improvement: float
+    beats_baseline: bool
+    allow_below_baseline_override: bool
+    artifact_path: str = Field(min_length=1)
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ProviderQuotaStatus(BaseModel):
+    """Daily UTC API budget consumption snapshot for one external provider."""
+
+    model_config = STRICT
+
+    provider: ExternalProvider
+    usage_date_utc: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    used: int = Field(ge=0)
+    daily_limit: int = Field(gt=0)
+    remaining: int = Field(ge=0)
+
+
+class LeaguePipelineStatus(BaseModel):
+    """Database row counts and persisted-model health snapshot for one league."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    games_total: int = Field(ge=0)
+    games_final: int = Field(ge=0)
+    games_scheduled: int = Field(ge=0)
+    games_with_both_box_scores: int = Field(ge=0)
+    games_missing_box_scores: int = Field(ge=0)
+    model_present: bool
+    model_valid: bool
+    model_version: str | None = None
+    model_season: str | None = None
+    fit_as_of_utc: UtcDatetime | None = None
+    n_train_games: int | None = None
+    beats_baseline: bool | None = None
+    allow_below_baseline_override: bool | None = None
+    model_error: str | None = None
+
+
+class PipelineStatusReport(BaseModel):
+    """Top-level pipeline health report returned by the status CLI subcommand."""
+
+    model_config = STRICT
+
+    as_of_utc: UtcDatetime
+    mock_mode: bool
+    db_path: str = Field(min_length=1)
+    models_dir: str = Field(min_length=1)
+    quotas: tuple[ProviderQuotaStatus, ...]
+    leagues: tuple[LeaguePipelineStatus, ...]
+
+
+__all__ = [
+    "CanonicalTeamEntry",
+    "IngestionBatchReport",
+    "LeaguePipelineStatus",
+    "PersistedModelArtifact",
+    "PipelineStatusReport",
+    "ProviderQuotaStatus",
+    "TrainingCliReport",
+    "compute_canonical_payload_sha256",
+]

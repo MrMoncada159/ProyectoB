@@ -1,0 +1,570 @@
+"""Standard-library argparse CLI for Spec 08 live ingestion, training, and status."""
+
+import argparse
+from collections.abc import Callable, Sequence
+from datetime import datetime
+import json
+import logging
+from pathlib import Path
+import sys
+from typing import TextIO
+
+import httpx
+from pydantic import ValidationError
+
+from backend.adapters.clock import parse_utc_iso, utc_now, validate_as_of_utc
+from backend.adapters.env_settings import (
+    EnvSettings,
+    ExternalProvider,
+    load_env_settings,
+)
+from backend.adapters.exceptions import (
+    AdapterValidationError,
+    DailyHardCapExceededError,
+    ExternalAPIError,
+    SecretConfigurationError,
+    UnsupportedProviderForLeagueError,
+)
+from backend.adapters.http_client import ResilientHttpClient
+from backend.adapters.redaction import SecretRedactingFilter, SecretRedactor
+from backend.adapters.sqlite_store import SQLiteCacheStore
+from backend.adapters.stats_api_basketball import API_BASKETBALL_BASE_URL
+from backend.adapters.stats_nba_api import NBA_API_BASE_URL
+from backend.adapters.stats_repository import StatsHistoryRepository
+from backend.leagues import LeagueConfig, LeagueId, load_all_league_configs
+from backend.modeling import ModelHyperparams, WalkForwardConfig
+from backend.pipeline.api_basketball_ingestor import ApiBasketballIngestor
+from backend.pipeline.contracts import (
+    IngestionBatchReport,
+    LeaguePipelineStatus,
+    PipelineStatusReport,
+    ProviderQuotaStatus,
+    TrainingCliReport,
+)
+from backend.pipeline.db_queries import count_league_rows
+from backend.pipeline.exceptions import (
+    CacheEntryNotFoundError,
+    DataLeakageError,
+    InvalidAsOfUtcError,
+    LiveModeRequiredError,
+    ModelQualityGateError,
+    ModelUnavailableError,
+    PipelineError,
+    WalkForwardInsufficientDataError,
+)
+from backend.pipeline.model_store import load_persisted_model, model_artifact_path
+from backend.pipeline.nba_bulk import NbaLeagueGameLogIngestor
+from backend.pipeline.trainer import train_and_persist_league_model
+
+_LEAGUE_CHOICES: tuple[str, ...] = tuple(lid.value for lid in LeagueId)
+_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "nba_api", "api_basketball")
+_PIPELINE_LOGGER = logging.getLogger("backend.pipeline")
+
+
+def _install_pipeline_redactor(redactor: SecretRedactor) -> None:
+    _PIPELINE_LOGGER.filters = [
+        existing
+        for existing in _PIPELINE_LOGGER.filters
+        if not isinstance(existing, SecretRedactingFilter)
+    ]
+    _PIPELINE_LOGGER.addFilter(SecretRedactingFilter(redactor))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser for python -m backend.pipeline."""
+    parser = argparse.ArgumentParser(
+        prog="python -m backend.pipeline",
+        description="Pipeline operativo en vivo (ingesta, entrenamiento walk-forward y estado).",
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_root",
+        action="store_true",
+        help="Emitir salida estructurada en JSON.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_hist = sub.add_parser(
+        "ingest-history",
+        help="Ingerir partidos FINAL y box scores respetando Hard Caps y cache SQLite.",
+    )
+    p_hist.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_hist.add_argument("--season", required=True)
+    p_hist.add_argument("--provider", choices=_PROVIDER_CHOICES, default="auto")
+    p_hist.add_argument("--max-calls", type=int, default=20)
+    p_hist.add_argument("--from-cache-only", action="store_true")
+    p_hist.add_argument("--db", type=Path, default=None)
+    p_hist.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_sched = sub.add_parser(
+        "ingest-schedule",
+        help="Ingerir unicamente partidos no-FINAL (scheduled/etc.) en SQLite.",
+    )
+    p_sched.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_sched.add_argument("--season", required=True)
+    p_sched.add_argument("--from-cache-only", action="store_true")
+    p_sched.add_argument("--db", type=Path, default=None)
+    p_sched.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_train = sub.add_parser(
+        "train-model",
+        help="Entrenar y persistir modelo walk-forward 100%% offline.",
+    )
+    p_train.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_train.add_argument("--season", required=True)
+    p_train.add_argument("--as-of-utc", default=None)
+    p_train.add_argument("--min-train-games", type=int, default=80)
+    p_train.add_argument("--test-block-games", type=int, default=20)
+    p_train.add_argument("--ridge-alpha", type=float, default=1.0)
+    p_train.add_argument("--allow-below-baseline", action="store_true")
+    p_train.add_argument("--db", type=Path, default=None)
+    p_train.add_argument("--models-dir", type=Path, default=None)
+    p_train.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_status = sub.add_parser(
+        "status",
+        help="Mostrar conteos SQLite, cuotas UTC y salud de modelos persistidos.",
+    )
+    p_status.add_argument("--league", choices=_LEAGUE_CHOICES, default=None)
+    p_status.add_argument("--season", default=None)
+    p_status.add_argument("--db", type=Path, default=None)
+    p_status.add_argument("--models-dir", type=Path, default=None)
+    p_status.add_argument("--json", dest="json_sub", action="store_true")
+    return parser
+
+
+def inspect_pipeline_status(
+    *,
+    env_settings: EnvSettings,
+    models_dir: Path,
+    league_id: LeagueId | None = None,
+    season: str | None = None,
+    clock_fn: Callable[[], datetime] = utc_now,
+    redactor: SecretRedactor | None = None,
+) -> PipelineStatusReport:
+    """Inspect SQLite completeness, daily UTC provider quotas, and persisted models."""
+    now_utc = validate_as_of_utc(clock_fn())
+    usage_date = now_utc.strftime("%Y-%m-%d")
+    safe_redactor = SecretRedactor(env_settings.all_secret_values()) if redactor is None else redactor
+    cache_store = SQLiteCacheStore(env_settings.sqlite_db_path)
+    league_configs = load_all_league_configs()
+
+    quotas: list[ProviderQuotaStatus] = []
+    for provider in ExternalProvider:
+        daily_limit = env_settings.daily_limit_for(provider)
+        used = cache_store.count_usage(provider=provider, usage_date_utc=usage_date)
+        quotas.append(
+            ProviderQuotaStatus(
+                provider=provider,
+                usage_date_utc=usage_date,
+                used=used,
+                daily_limit=daily_limit,
+                remaining=max(0, daily_limit - used),
+            )
+        )
+
+    target_leagues: tuple[LeagueId, ...] = (
+        (league_id,) if league_id is not None else tuple(LeagueId)
+    )
+    league_statuses: list[LeaguePipelineStatus] = []
+    for lid in target_leagues:
+        counts = count_league_rows(
+            db_path=env_settings.sqlite_db_path,
+            league_id=lid,
+            season=season,
+        )
+        cfg = league_configs[lid]
+        target_path = model_artifact_path(models_dir, lid)
+        if not target_path.is_file():
+            league_statuses.append(
+                LeaguePipelineStatus(
+                    league_id=lid,
+                    games_total=counts["games_total"],
+                    games_final=counts["games_final"],
+                    games_scheduled=counts["games_scheduled"],
+                    games_with_both_box_scores=counts["games_with_both_box_scores"],
+                    games_missing_box_scores=counts["games_missing_box_scores"],
+                    model_present=False,
+                    model_valid=False,
+                )
+            )
+            continue
+        try:
+            artifact = load_persisted_model(
+                models_dir=models_dir,
+                league_config=cfg,
+                as_of_utc=now_utc,
+            )
+            league_statuses.append(
+                LeaguePipelineStatus(
+                    league_id=lid,
+                    games_total=counts["games_total"],
+                    games_final=counts["games_final"],
+                    games_scheduled=counts["games_scheduled"],
+                    games_with_both_box_scores=counts["games_with_both_box_scores"],
+                    games_missing_box_scores=counts["games_missing_box_scores"],
+                    model_present=True,
+                    model_valid=True,
+                    model_version=artifact.model.model_version,
+                    model_season=artifact.season,
+                    fit_as_of_utc=artifact.model.fit_as_of_utc,
+                    n_train_games=artifact.model.n_train_games,
+                    beats_baseline=artifact.walk_forward_report.beats_baseline,
+                    allow_below_baseline_override=artifact.allow_below_baseline_override,
+                )
+            )
+        except (ModelUnavailableError, DataLeakageError) as exc:
+            league_statuses.append(
+                LeaguePipelineStatus(
+                    league_id=lid,
+                    games_total=counts["games_total"],
+                    games_final=counts["games_final"],
+                    games_scheduled=counts["games_scheduled"],
+                    games_with_both_box_scores=counts["games_with_both_box_scores"],
+                    games_missing_box_scores=counts["games_missing_box_scores"],
+                    model_present=True,
+                    model_valid=False,
+                    model_error=safe_redactor.sanitize(str(exc)),
+                )
+            )
+
+    return PipelineStatusReport(
+        as_of_utc=now_utc,
+        mock_mode=env_settings.mock_mode,
+        db_path=str(env_settings.sqlite_db_path),
+        models_dir=str(models_dir),
+        quotas=tuple(quotas),
+        leagues=tuple(league_statuses),
+    )
+
+
+def _format_ingestion_text(report: IngestionBatchReport) -> str:
+    return (
+        f"[INGESTA {report.league_id.value} {report.season}] "
+        f"proveedor={report.provider.value} cache_only={report.from_cache_only} "
+        f"http={report.http_calls_made} partidos={report.games_upserted} "
+        f"box_pairs={report.box_score_pairs_upserted} descartados={report.records_discarded} "
+        f"tipoff_fallback={report.tipoff_fallback_count} "
+        f"pendientes={report.remaining_missing_box_scores} "
+        f"hard_cap={report.hard_cap_blocked} parcial={report.partial}"
+    )
+
+
+def _format_training_text(report: TrainingCliReport) -> str:
+    return (
+        f"[MODELO {report.league_id.value} {report.season}] "
+        f"version={report.model_version} train={report.n_train_games} "
+        f"elegibles={report.n_eligible} folds={report.n_folds} "
+        f"beats_baseline={report.beats_baseline} "
+        f"override={report.allow_below_baseline_override} "
+        f"ruta={report.artifact_path} sha256={report.artifact_sha256[:12]}"
+    )
+
+
+def _format_status_text(report: PipelineStatusReport) -> str:
+    lines = [
+        f"Estado del pipeline ({report.as_of_utc.isoformat()}) mock_mode={report.mock_mode}",
+        f"BD: {report.db_path} | Modelos: {report.models_dir}",
+        "Cuotas diarias UTC:",
+    ]
+    for q in report.quotas:
+        lines.append(f"  - {q.provider.value}: {q.used}/{q.daily_limit} (restan {q.remaining})")
+    lines.append("Ligas:")
+    for lg in report.leagues:
+        model_desc = "ausente"
+        if lg.model_present and lg.model_valid:
+            model_desc = (
+                f"ok {lg.model_version} (beats_baseline={lg.beats_baseline}, "
+                f"override={lg.allow_below_baseline_override})"
+            )
+        elif lg.model_present:
+            model_desc = f"invalido ({lg.model_error})"
+        lines.append(
+            f"  - {lg.league_id.value}: total={lg.games_total} final={lg.games_final} "
+            f"scheduled={lg.games_scheduled} completos={lg.games_with_both_box_scores} "
+            f"faltantes={lg.games_missing_box_scores} | modelo={model_desc}"
+        )
+    return "\n".join(lines)
+
+
+def _emit_report(
+    *,
+    stream: TextIO,
+    as_json: bool,
+    json_payload: str,
+    text_payload: str,
+    redactor: SecretRedactor,
+) -> None:
+    content = json_payload if as_json else text_payload
+    stream.write(redactor.sanitize(content) + "\n")
+
+
+def _require_live_mode_if_network(env: EnvSettings, from_cache_only: bool) -> None:
+    if env.mock_mode and not from_cache_only:
+        raise LiveModeRequiredError(
+            "MOCK_MODE=true blocks outbound ingestion. Set MOCK_MODE=false or pass --from-cache-only."
+        )
+
+
+def _run_ingest_history(
+    *,
+    args: argparse.Namespace,
+    env: EnvSettings,
+    league_config: LeagueConfig,
+    redactor: SecretRedactor,
+    transport: httpx.BaseTransport | None,
+    clock_fn: Callable[[], datetime],
+) -> IngestionBatchReport:
+    from_cache_only = bool(args.from_cache_only)
+    _require_live_mode_if_network(env, from_cache_only)
+    selected = str(args.provider)
+    provider = (
+        "nba_api"
+        if selected == "auto" and league_config.league_id is LeagueId.NBA
+        else ("api_basketball" if selected == "auto" else selected)
+    )
+    cache_store = SQLiteCacheStore(env.sqlite_db_path)
+    stats_repo = StatsHistoryRepository(env.sqlite_db_path)
+
+    if provider == "nba_api":
+        if league_config.league_id is not LeagueId.NBA:
+            raise UnsupportedProviderForLeagueError(
+                f"nba_api supports only 'nba', got {league_config.league_id.value!r}"
+            )
+        http_client = (
+            None
+            if from_cache_only
+            else ResilientHttpClient(
+                provider=ExternalProvider.NBA_API,
+                base_url=NBA_API_BASE_URL,
+                cache_store=cache_store,
+                daily_limit=env.daily_nba_api_limit,
+                redactor=redactor,
+                transport=transport,
+                clock_fn=clock_fn,
+            )
+        )
+        return NbaLeagueGameLogIngestor(
+            cache_store=cache_store,
+            stats_repo=stats_repo,
+            http_client=http_client,
+            clock_fn=clock_fn,
+        ).ingest_season(
+            league_config=league_config,
+            season=str(args.season),
+            from_cache_only=from_cache_only,
+        )
+
+    api_client = (
+        None
+        if from_cache_only
+        else ResilientHttpClient(
+            provider=ExternalProvider.API_BASKETBALL,
+            base_url=API_BASKETBALL_BASE_URL,
+            cache_store=cache_store,
+            daily_limit=env.daily_api_basketball_limit,
+            redactor=redactor,
+            transport=transport,
+            clock_fn=clock_fn,
+        )
+    )
+    return ApiBasketballIngestor(
+        cache_store=cache_store,
+        stats_repo=stats_repo,
+        daily_limit=env.daily_api_basketball_limit,
+        http_client=api_client,
+        api_key=env.api_basketball_key,
+        clock_fn=clock_fn,
+    ).ingest_history(
+        league_config=league_config,
+        season=str(args.season),
+        max_calls=int(args.max_calls),
+        from_cache_only=from_cache_only,
+    )
+
+
+def _run_ingest_schedule(
+    *,
+    args: argparse.Namespace,
+    env: EnvSettings,
+    league_config: LeagueConfig,
+    redactor: SecretRedactor,
+    transport: httpx.BaseTransport | None,
+    clock_fn: Callable[[], datetime],
+) -> IngestionBatchReport:
+    from_cache_only = bool(args.from_cache_only)
+    _require_live_mode_if_network(env, from_cache_only)
+    cache_store = SQLiteCacheStore(env.sqlite_db_path)
+    stats_repo = StatsHistoryRepository(env.sqlite_db_path)
+    api_client = (
+        None
+        if from_cache_only
+        else ResilientHttpClient(
+            provider=ExternalProvider.API_BASKETBALL,
+            base_url=API_BASKETBALL_BASE_URL,
+            cache_store=cache_store,
+            daily_limit=env.daily_api_basketball_limit,
+            redactor=redactor,
+            transport=transport,
+            clock_fn=clock_fn,
+        )
+    )
+    return ApiBasketballIngestor(
+        cache_store=cache_store,
+        stats_repo=stats_repo,
+        daily_limit=env.daily_api_basketball_limit,
+        http_client=api_client,
+        api_key=env.api_basketball_key,
+        clock_fn=clock_fn,
+    ).ingest_schedule(
+        league_config=league_config,
+        season=str(args.season),
+        from_cache_only=from_cache_only,
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env_settings: EnvSettings | None = None,
+    transport: httpx.BaseTransport | None = None,
+    clock_fn: Callable[[], datetime] = utc_now,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    """Execute the Spec 08 pipeline CLI returning deterministic exit codes 0/1/2/3."""
+    out_stream = sys.stdout if stdout is None else stdout
+    err_stream = sys.stderr if stderr is None else stderr
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    as_json = bool(getattr(args, "json_root", False) or getattr(args, "json_sub", False))
+
+    base_env = load_env_settings() if env_settings is None else env_settings
+    db_override: Path | None = getattr(args, "db", None)
+    env = (
+        base_env
+        if db_override is None
+        else base_env.model_copy(update={"sqlite_db_path": db_override})
+    )
+    redactor = SecretRedactor(env.all_secret_values())
+    _install_pipeline_redactor(redactor)
+    models_override: Path | None = getattr(args, "models_dir", None)
+    models_dir = (
+        env.sqlite_db_path.parent / "models" if models_override is None else models_override
+    )
+    league_configs = load_all_league_configs()
+
+    try:
+        command = str(args.command)
+        if command == "status":
+            lid = LeagueId(str(args.league)) if args.league is not None else None
+            status_report = inspect_pipeline_status(
+                env_settings=env,
+                models_dir=models_dir,
+                league_id=lid,
+                season=str(args.season) if args.season is not None else None,
+                clock_fn=clock_fn,
+                redactor=redactor,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=status_report.model_dump_json(indent=2),
+                text_payload=_format_status_text(status_report),
+                redactor=redactor,
+            )
+            return 0
+
+        league_config = league_configs[LeagueId(str(args.league))]
+        if command == "ingest-history":
+            hist_report = _run_ingest_history(
+                args=args,
+                env=env,
+                league_config=league_config,
+                redactor=redactor,
+                transport=transport,
+                clock_fn=clock_fn,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=hist_report.model_dump_json(indent=2),
+                text_payload=_format_ingestion_text(hist_report),
+                redactor=redactor,
+            )
+            return 2 if (hist_report.partial or hist_report.hard_cap_blocked) else 0
+
+        if command == "ingest-schedule":
+            sched_report = _run_ingest_schedule(
+                args=args,
+                env=env,
+                league_config=league_config,
+                redactor=redactor,
+                transport=transport,
+                clock_fn=clock_fn,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=sched_report.model_dump_json(indent=2),
+                text_payload=_format_ingestion_text(sched_report),
+                redactor=redactor,
+            )
+            return 2 if (sched_report.partial or sched_report.hard_cap_blocked) else 0
+
+        fit_as_of = (
+            validate_as_of_utc(clock_fn())
+            if args.as_of_utc is None
+            else parse_utc_iso(str(args.as_of_utc))
+        )
+        train_report = train_and_persist_league_model(
+            db_path=env.sqlite_db_path,
+            models_dir=models_dir,
+            league_config=league_config,
+            season=str(args.season),
+            fit_as_of_utc=fit_as_of,
+            walk_forward_config=WalkForwardConfig(
+                min_train_games=int(args.min_train_games),
+                test_block_games=int(args.test_block_games),
+            ),
+            hyperparams=ModelHyperparams(ridge_alpha=float(args.ridge_alpha)),
+            allow_below_baseline=bool(args.allow_below_baseline),
+            clock_fn=clock_fn,
+        )
+        _emit_report(
+            stream=out_stream,
+            as_json=as_json,
+            json_payload=train_report.model_dump_json(indent=2),
+            text_payload=_format_training_text(train_report),
+            redactor=redactor,
+        )
+        return 0
+    except DailyHardCapExceededError as exc:
+        err_stream.write(redactor.sanitize(f"HARD_CAP: {exc}") + "\n")
+        return 2
+    except ExternalAPIError as exc:
+        err_stream.write(redactor.sanitize(f"ERROR_UPSTREAM: {exc}") + "\n")
+        return 3
+    except (
+        AdapterValidationError,
+        CacheEntryNotFoundError,
+        DataLeakageError,
+        InvalidAsOfUtcError,
+        LiveModeRequiredError,
+        ModelQualityGateError,
+        PipelineError,
+        SecretConfigurationError,
+        UnsupportedProviderForLeagueError,
+        ValidationError,
+        ValueError,
+        WalkForwardInsufficientDataError,
+    ) as exc:
+        err_stream.write(redactor.sanitize(f"ERROR: {exc}") + "\n")
+        return 1
+
+
+__all__ = [
+    "build_parser",
+    "inspect_pipeline_status",
+    "main",
+]

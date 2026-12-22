@@ -5,9 +5,9 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 
-from backend.adapters.clock import parse_utc_iso, utc_now, validate_as_of_utc
+from backend.adapters.clock import format_utc_iso, parse_utc_iso, utc_now, validate_as_of_utc
 from backend.adapters.env_settings import EnvSettings, load_env_settings
-from backend.adapters.exceptions import FixtureLoadError
+from backend.adapters.exceptions import DataLeakageError, FixtureLoadError
 from backend.adapters.redaction import SecretRedactor
 from backend.adapters.sqlite_store import SQLiteCacheStore
 from backend.adapters.stats_contracts import GameRecord, GameStatus, TeamBoxScoreRecord
@@ -23,6 +23,12 @@ from backend.modeling import (
     fit_projection_model,
 )
 from backend.odds import OddsSnapshotRepository, build_odds_client
+from backend.pipeline import (
+    PersistedModelArtifact,
+    list_scheduled_games,
+    load_persisted_model,
+    model_artifact_path,
+)
 from backend.services import (
     ModelUnavailableError,
     PaperTradingRepository,
@@ -252,6 +258,7 @@ def _build_live_container(
     odds_repo: OddsSnapshotRepository,
     paper_repo: PaperTradingRepository,
     league_configs: Mapping[LeagueId, LeagueConfig],
+    models_dir: Path,
 ) -> AppContainer:
     odds_client = build_odds_client(
         env_settings=env,
@@ -271,21 +278,59 @@ def _build_live_container(
         redactor=redactor,
         clock_fn=utc_now,
     )
+    live_model_cache: dict[LeagueId, tuple[int, int, PersistedModelArtifact]] = {}
 
     def _live_model_provider(
         league_id: LeagueId,
-        _cutoff: datetime,
+        cutoff: datetime,
     ) -> FittedProjectionModel:
-        raise ModelUnavailableError(
-            f"No persisted live model available for {league_id.value} "
-            "(silent fallback to mock fixtures is prohibited)"
-        )
+        validated_cutoff = validate_as_of_utc(cutoff)
+        cfg = league_configs.get(league_id)
+        if cfg is None:
+            raise ModelUnavailableError(f"League {league_id.value!r} is not configured")
+        artifact_path = model_artifact_path(models_dir, league_id)
+        try:
+            stat = artifact_path.stat()
+        except OSError as exc:
+            live_model_cache.pop(league_id, None)
+            raise ModelUnavailableError(
+                f"No persisted live model available for {league_id.value} "
+                f"at {artifact_path} (silent fallback to mock fixtures is prohibited)"
+            ) from exc
+
+        sig = (stat.st_mtime_ns, stat.st_size)
+        cached = live_model_cache.get(league_id)
+        if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
+            if cached[2].model.fit_as_of_utc > validated_cutoff:
+                raise DataLeakageError(
+                    f"Persisted model for {league_id.value} has "
+                    f"fit_as_of_utc={format_utc_iso(cached[2].model.fit_as_of_utc)} > "
+                    f"as_of_utc={format_utc_iso(validated_cutoff)}"
+                )
+            return cached[2].model
+
+        try:
+            artifact = load_persisted_model(
+                models_dir=models_dir,
+                league_config=cfg,
+                as_of_utc=validated_cutoff,
+            )
+        except ModelUnavailableError:
+            live_model_cache.pop(league_id, None)
+            raise
+        live_model_cache[league_id] = (sig[0], sig[1], artifact)
+        return artifact.model
 
     def _live_games_provider(
-        _league_id: LeagueId,
-        _cutoff: datetime,
+        league_id: LeagueId,
+        cutoff: datetime,
     ) -> tuple[GameRecord, ...]:
-        return ()
+        validated_cutoff = validate_as_of_utc(cutoff)
+        return list_scheduled_games(
+            db_path=env.sqlite_db_path,
+            league_id=league_id,
+            not_before_utc=validated_cutoff,
+        )
 
     return AppContainer(
         env_settings=env,
@@ -310,6 +355,7 @@ def build_runtime_container(
     db_path: Path | None = None,
     web_fixtures_dir: Path | None = None,
     modeling_fixtures_dir: Path | None = None,
+    models_dir: Path | None = None,
 ) -> AppContainer:
     """Build AppContainer for MOCK_MODE=true offline demo or strict live mode."""
     base_env = load_env_settings() if env_settings is None else env_settings
@@ -343,6 +389,9 @@ def build_runtime_container(
                 else modeling_fixtures_dir
             ),
         )
+    resolved_models_dir = (
+        env.sqlite_db_path.parent / "models" if models_dir is None else models_dir
+    )
     return _build_live_container(
         env=env,
         redactor=redactor,
@@ -351,6 +400,7 @@ def build_runtime_container(
         odds_repo=odds_repo,
         paper_repo=paper_repo,
         league_configs=league_configs,
+        models_dir=resolved_models_dir,
     )
 
 

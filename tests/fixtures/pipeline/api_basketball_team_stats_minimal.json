@@ -1,0 +1,142 @@
+{
+  "9001": {
+    "response": [
+      {
+        "team": {"id": 501},
+        "field_goals": {"total": 30, "attempts": 64},
+        "threepoint_goals": {"total": 10, "attempts": 25},
+        "freethrows_goals": {"total": 14, "attempts": 18},
+        "rebounds": {"offence": 9, "defense": 25, "total": 34},
+        "assists": 19,
+        "steals": 7,
+        "blocks": 3,
+        "turnovers": 11,
+        "personal_fouls": 18
+      },
+      {
+        "team": {"id": 502},
+        "field_goals": {"total": 28, "attempts": 62},
+        "threepoint_goals": {"total": 8, "attempts": 22},
+        "freethrows_goals": {"total": 14, "attempts": 17},
+        "rebounds": {"offence": 8, "defense": 22, "total": 30},
+        "assists": 16,
+        "steals": 6,
+        "blocks": 2,
+        "turnovers": 13,
+        "personal_fouls": 19
+      }
+    ]
+  },
+  "9002": {
+    "response": [
+      {
+        "team": {"id": 503},
+        "field_goals": {"total": 30, "attempts": 64},
+        "threepoint_goals": {"total": 10, "attempts": 25},
+        "freethrows_goals": {"total": 14, "attempts": 18},
+        "rebounds": {"offence": 9, "defense": 25, "total": 34},
+        "assists": 18,
+        "steals": 6,
+        "blocks": 4,
+        "turnovers": 10,
+        "personal_fouls": 17
+      },
+      {
+        "team": {"id": 504},
+        "field_goals": {"total": 28, "attempts": 62},
+        "threepoint_goals": {"total": 8, "attempts": 22},
+        "freethrows_goals": {"total": 14, "attempts": 17},
+        "rebounds": {"offence": 8, "defense": 22, "total": 30},
+        "assists": 15,
+        "steals": 5,
+        "blocks": 3,
+        "turnovers": 12,
+        "personal_fouls": 20
+      }
+    ]
+  },
+  "9003": {
+    "response": [
+      {
+        "team": {"id": 501},
+        "field_goals": {"total": 30, "attempts": 64},
+        "threepoint_goals": {"total": 10, "attempts": 25},
+        "freethrows_goals": {"total": 14, "attempts": 18},
+        "rebounds": {"offence": 9, "defense": 25, "total": 34},
+        "assists": 20,
+        "steals": 7,
+        "blocks": 3,
+        "turnovers": 11,
+        "personal_fouls": 18
+      },
+      {
+        "team": {"id": 503},
+        "field_goals": {"total": 28, "attempts": 62},
+        "threepoint_goals": {"total": 8, "attempts": 22},
+        "freethrows_goals": {"total": 14, "attempts": 17},
+        "rebounds": {"offence": 8, "defense": 22, "total": 30},
+        "assists": 16,
+        "steals": 6,
+        "blocks": 2,
+        "turnovers": 13,
+        "personal_fouls": 19
+      }
+    ]
+  },
+  "9004": {
+    "response": [
+      {
+        "team": {"id": 502},
+        "field_goals": {"total": 30, "attempts": 64},
+        "threepoint_goals": {"total": 10, "attempts": 25},
+        "freethrows_goals": {"total": 14, "attempts": 18},
+        "rebounds": {"offence": 9, "defense": 25, "total": 34},
+        "assists": 19,
+        "steals": 7,
+        "blocks": 3,
+        "turnovers": 11,
+        "personal_fouls": 18
+      },
+      {
+        "team": {"id": 504},
+        "field_goals": {"total": 28, "attempts": 62},
+        "threepoint_goals": {"total": 8, "attempts": 22},
+        "freethrows_goals": {"total": 14, "attempts": 17},
+        "rebounds": {"offence": 8, "defense": 22, "total": 30},
+        "assists": 16,
+        "steals": 6,
+        "blocks": 2,
+        "turnovers": 13,
+        "personal_fouls": 19
+      }
+    ]
+  },
+  "9005": {
+    "response": [
+      {
+        "team": {"id": 504},
+        "field_goals": {"total": 30, "attempts": 64},
+        "threepoint_goals": {"total": 10, "attempts": 25},
+        "freethrows_goals": {"total": 14, "attempts": 18},
+        "rebounds": {"offence": 9, "defense": 25, "total": 34},
+        "assists": 19,
+        "steals": 7,
+        "blocks": 3,
+        "turnovers": 11,
+        "personal_fouls": 18
+      },
+      {
+        "team": {"id": 501},
+        "field_goals": {"total": 28, "attempts": 62},
+        "threepoint_goals": {"total": 8, "attempts": 22},
+        "freethrows_goals": {"total": 14, "attempts": 17},
+        "rebounds": {"offence": 8, "defense": 22, "total": 30},
+        "assists": 16,
+        "steals": 6,
+        "blocks": 2,
+        "turnovers": 13,
+        "personal_fouls": 19
+      }
+    ]
+  }
+}

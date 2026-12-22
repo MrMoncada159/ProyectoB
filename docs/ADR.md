@@ -361,3 +361,39 @@ Cerrado el backend completo (Specs 01–06), el **Riesgo R3** exigía definir el
 
 #### Verificación
 Casos `E01–E20` y `T01–T08` de `specs/07-frontend-ui.md`, cobertura Node `>= 80 %` (líneas, ramas y funciones) en `frontend/js/` (excluyendo `app.mjs`), cobertura `backend/web >= 85 %` + regresión de los 8 paquetes backend y `mypy --strict` sobre los 9 paquetes.
+
+---
+
+## ADR-0010 — Pipeline operativo en vivo: ingesta masiva NBA (`/leaguegamelog`), puente canónico de 30 franquicias, persistencia atómica y recarga en caliente
+
+- **Estado:** Aceptada (2026-12-21, junto con APROBADA SPEC 08)
+- **Fecha:** 2026-12-21
+- **Spec relacionada:** `specs/08-live-pipeline.md`
+
+#### Contexto
+Cerradas las Specs 01–07, el diagnóstico real de `data/engine.db` (`1 359 872` bytes) confirmó `games = 0` y `team_box_scores = 0`, mientras `http_response_cache` conserva `1 387` partidos NBA `2024-2025` de `API-Basketball /games` (`1 316 FT`, `70 AOT`, `1 CANC`, incluyendo 4 equipos All-Star `7322–7325` sin valor de temporada regular ni box scores). Asimismo, la auditoría de `NbaStatsHttpAdapter` (`backend/adapters/stats_nba_api.py`, Spec 03 cerrada) identificó que espera columnas pre-normalizadas, consume `/boxscoretraditionalv2` a 1 llamada por partido (~1 230 llamadas) y omite cabeceras estándar de `stats.nba.com`. Por último, `FeatureBuilder._pair_and_compute_metrics` (`backend/modeling/features.py:234-240`) exige exactamente 2 filas `team_box_scores` por cada partido `FINAL` almacenado en `games`, y `backend/web/runtime.py` mantenía `_live_model_provider` en fallo fijo y `_live_games_provider` devolviendo `()`.
+
+#### Decisión
+1. **Aislamiento en `backend/pipeline/` sin reabrir Specs 01–06 (`Q1`):** toda la ingesta real, mapeo canónico, entrenamiento walk-forward, persistencia atómica y CLI `python -m backend.pipeline` (`argparse`, cero dependencias nuevas en `pyproject.toml`) residen en `backend/pipeline/`. Fuera de este paquete solo se actualiza `_build_live_container` (y parámetro opcional `models_dir`) en `backend/web/runtime.py` y se añade `data/models/` a `.gitignore`.
+2. **Estrategia diferenciada por liga e invariante de cero `FINAL` huérfanos (`Q5`):** NBA utiliza `NbaLeagueGameLogIngestor` (`GET /leaguegamelog`, 1 sola llamada HTTP por temporada regular con cabeceras estándar de `stats.nba.com`, emparejamiento estricto `"vs."`/`"@"` por `GAME_ID`). Euroliga, NCAAB y el respaldo de NBA usan `ApiBasketballIngestor` por lotes reanudables capped en `min(--max-calls, remaining_hard_cap)` con soporte `--from-cache-only` y enriquecimiento desde `GameRecord` padre cuando el payload omita campos. Para respetar la invariante de `FeatureBuilder`, `ingest-schedule` persiste únicamente partidos no-`FINAL`, mientras que la ingesta histórica persiste cada `FINAL` junto con sus 2 `team_box_scores` (descartando All-Star `7322–7325`, filas huérfanas y anomalías).
+3. **`api_basketball_team_id` como `team_id` canónico NBA y reconciliación de `tipoff_utc` (`Q2`, `Q3`):** diccionario estático inmutable de las 30 franquicias NBA (`132–161` ↔ `1610612737–1610612766` ↔ tricodes oficiales `ATL`–`WAS`), persistiendo `api_basketball_team_id` para coincidir 1:1 con `/games` de `API-Basketball`. Los `tipoff_utc` (y `game_id`) de `/leaguegamelog` se reconcilian primero en memoria contra partidos `API-Basketball` cacheados/persistidos; solo sin cruce se usa el fallback determinista `YYYY-MM-DDT23:00:00Z` registrado en `tipoff_fallback_count`.
+4. **Puerta de calidad `beats_baseline` y persistencia atómica (`Q4`):** `train-model` corre 100 % offline, exige `walk_forward_report.beats_baseline == True` (o flag explícito `--allow-below-baseline` auditado en el JSON y visible en `status`) y escribe `PersistedModelArtifact` (`STRICT` + `artifact_sha256` canónico) vía archivo temporal en el mismo directorio + `flush` + `os.fsync` + `os.replace`.
+5. **Recarga en caliente fail-closed y `models_dir` derivado (`Q6`):** en `_build_live_container`, `models_dir` por defecto se deriva como `env.sqlite_db_path.parent / "models"` (producción: `data/models/`; tests: `<tmp_path>/models/`, evitando contaminación cruzada). `_live_model_provider` cachea por `(st_mtime_ns, st_size)`, recarga automáticamente tras re-entrenamientos CLI, re-verifica `fit_as_of_utc <= cutoff` incluso en *cache hit* (`DataLeakageError`) y falla cerrado con `ModelUnavailableError` ante ausencia, corrupción, `artifact_sha256` alterado o desacuerdo con `LeagueConfig`. `_live_games_provider` consulta exclusivamente partidos `scheduled` de `data/engine.db`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Modificar `NbaStatsHttpAdapter` dentro de Spec 03 | Menos archivos | Reabre Spec 03 cerrada y mantiene el coste de `/boxscoretraditionalv2` (1 llamada/partido) | Rompe aislamiento SDD y agota el Hard Cap |
+| Usar `tricode` (`"DEN"`, `"LAL"`) como `team_id` NBA | Legible en SQL directo | Obliga a traducir todos los `/games` de API-Basketball y rompe coincidencia directa 1:1 | Mayor superficie de error que `api_basketball_team_id` |
+| Persistir partidos `FINAL` sin box scores en `ingest-schedule` | Poblar tabla `games` más rápido | Rompe `FeatureBuilder._pair_and_compute_metrics` (`FINAL` requiere exactamente 2 box scores) | Riesgo directo de fallos en entrenamiento/inferencia |
+| Fijar `models_dir = REPO_ROOT / "data" / "models"` siempre | Constante global simple | Contamina tests aislados (`tests/test_web_e2e.py`) en cuanto existan modelos reales locales | Rompe reproducibilidad hermética de la suite |
+
+#### Consecuencias
+- **Positivas:** temporada NBA completa en 1 llamada HTTP, cero `FINAL` huérfanos, cero fugas temporales ni contaminación entre ligas/tests, recarga de modelos sin reiniciar `uvicorn`, cero dependencias nuevas y trazabilidad completa de calidad (`beats_baseline` + `artifact_sha256`).
+- **Negativas / costes:** `/leaguegamelog` depende de la aceptación de cabeceras estándar por `stats.nba.com` desde la IP local (mitigado por el respaldo reanudable de `ApiBasketballIngestor`); el fallback `23:00:00Z` introduce menor precisión intrajornada para descansos cuando no existe cruce con API-Basketball (auditado explícitamente en `tipoff_fallback_count`).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E20` y `T01–T08` de `specs/08-live-pipeline.md`, cobertura `>= 90 %` (líneas y ramas) en `backend/pipeline/`, regresión intacta de los 9 paquetes backend y Node v26 (`>= 80 %`), y `mypy --strict` sobre los 10 paquetes backend.

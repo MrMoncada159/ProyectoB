@@ -24,6 +24,7 @@
 | 05 | `05-gemini-context.md` | [x] Completada | 02, 03 | ≥ 85 % |
 | 06 | `06-paper-trading.md` | [x] Completada | 01, 02, 03, 03b, 04, 05 | ≥ 90 % |
 | 07 | `07-frontend-ui.md` | [x] Completada | 06 | ≥ 80 % |
+| 08 | `08-live-pipeline.md` | [x] Completada | 01, 02, 03, 03b, 04, 05, 06, 07 | ≥ 90 % (`backend/pipeline/`) |
 
 ---
 
@@ -128,6 +129,18 @@
   - Cualquier clave o contenido de `.env` en el bundle del cliente.
   - Liga mostrada como lista sin Go-Live Gate, o la UI puede editar snapshots.
   - El smoke e2e en `MOCK_MODE` falla.
+
+## 08 — Live Pipeline (`specs/08-live-pipeline.md`)
+- **Estado:** [x] Completada (2026-12-22 — 182 passed pytest, 21 passed Node v26 [`99.74 %` líneas / `85.15 %` ramas / `100.00 %` funcs], `95 %` `backend/pipeline`, `89 %` `backend/web`, `94 %` `backend/services`, `95 %` `backend/api`, `99 %` `backend/gemini`, `98 %` `backend/odds`, `92 %` `backend/modeling`, `93 %` `backend/adapters`, `99 %` `backend/leagues`, `99 %` `backend/core_math` [total `95.07 %`], `mypy --strict` verde en 71 archivos)
+- **Objetivo exacto:** habilitar el flujo completo en `MOCK_MODE=false` mediante paquete dedicado `backend/pipeline/` (ingesta masiva NBA vía `/leaguegamelog` en 1 llamada HTTP + puente estático de 30 franquicias con `api_basketball_team_id` canónico, ingesta incremental reanudable por lotes para Euroliga/NCAAB/respaldo NBA con `--from-cache-only`, entrenamiento walk-forward offline + persistencia atómica `data/models/{league_id}.json` con `artifact_sha256` y puerta `beats_baseline`, CLI `python -m backend.pipeline`) y cableado fail-closed en `_build_live_container` de `backend/web/runtime.py` con recarga en caliente `(st_mtime_ns, st_size)`.
+- **Dependencias:** 01, 02, 03, 03b, 04, 05, 06, 07.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, sin regresiones en los 9 paquetes backend ni en Node v26 (≥ 80 %).
+- **Criterios de fallo / bloqueo (impiden cerrar 08):**
+  - `data/models/{league_id}.json` ausente, corrupto, con `artifact_sha256` alterado o `distribution`/`df`/`league_id` inconsistente no falla cerrado con `ModelUnavailableError`, o cae silenciosamente a fixtures mock.
+  - Un artefacto con `fit_as_of_utc > as_of_utc` no lanza `DataLeakageError` (en carga fresca o en cache hit).
+  - `train-model` persiste un modelo con `beats_baseline == False` sin `--allow-below-baseline`, o corrompe el artefacto anterior ante un error de escritura.
+  - La ingesta excede el Hard Cap diario UTC, inserta partidos `FINAL` huérfanos sin sus 2 `team_box_scores`, acepta `MOCK_MODE=true` saliendo a red sin `--from-cache-only`, o filtra secretos.
+  - Cobertura < 90 % en `backend/pipeline/`, regresión en cualquier paquete backend/Node, o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 

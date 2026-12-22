@@ -1,0 +1,64 @@
+{
+  "response": [
+    {
+      "id": 9001,
+      "date": "2025-01-05T19:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 501, "name": "Real Madrid"},
+        "away": {"id": 502, "name": "FC Barcelona"}
+      },
+      "scores": {"home": {"total": 84, "over_time": null}, "away": {"total": 78, "over_time": null}}
+    },
+    {
+      "id": 9002,
+      "date": "2025-01-06T19:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 503, "name": "Olympiacos"},
+        "away": {"id": 504, "name": "Panathinaikos"}
+      },
+      "scores": {"home": {"total": 84, "over_time": null}, "away": {"total": 78, "over_time": null}}
+    },
+    {
+      "id": 9003,
+      "date": "2025-01-07T19:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 501, "name": "Real Madrid"},
+        "away": {"id": 503, "name": "Olympiacos"}
+      },
+      "scores": {"home": {"total": 84, "over_time": null}, "away": {"total": 78, "over_time": null}}
+    },
+    {
+      "id": 9004,
+      "date": "2025-01-08T19:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 502, "name": "FC Barcelona"},
+        "away": {"id": 504, "name": "Panathinaikos"}
+      },
+      "scores": {"home": {"total": 84, "over_time": null}, "away": {"total": 78, "over_time": null}}
+    },
+    {
+      "id": 9005,
+      "date": "2025-01-09T19:00:00+00:00",
+      "status": {"short": "FT"},
+      "teams": {
+        "home": {"id": 504, "name": "Panathinaikos"},
+        "away": {"id": 501, "name": "Real Madrid"}
+      },
+      "scores": {"home": {"total": 84, "over_time": null}, "away": {"total": 78, "over_time": null}}
+    },
+    {
+      "id": 9099,
+      "date": "2027-02-10T19:45:00+00:00",
+      "status": {"short": "NS"},
+      "teams": {
+        "home": {"id": 501, "name": "Real Madrid"},
+        "away": {"id": 502, "name": "FC Barcelona"}
+      },
+      "scores": {"home": {"total": null, "over_time": null}, "away": {"total": null, "over_time": null}}
+    }
+  ]
+}
