@@ -4,7 +4,7 @@
 |---|---|
 | ID | `05-gemini-context` |
 | Estado | 🟢 APROBADA (2026-12-21) |
-| Versión | 1.1.0 |
+| Versión | 1.1.1 |
 | Fecha | 2026-12-21 |
 | Dependencias | `01-core-math` (únicamente `STRICT` — prohibido importar módulos de probabilidad, EV, Kelly o de-vigging), `02-league-schemas` (`LeagueConfig`, `LeagueId`), `03-stats-adapters` (`ResilientHttpClient`, `HttpClientConfig`, `RawHttpResult`, `SQLiteCacheStore`, `SecretRedactor`, `SecretRedactingFilter`, `EnvSettings`, `ExternalProvider.GEMINI_API`, `clock`, `UtcDatetime`, excepciones de dominio) |
 | Constitución | §0 (Regla Suprema), §1 (SDD, DoD), §3 (rol estrictamente cualitativo de Gemini, Structured Outputs `GeminiContextReport`, Fail-Safe a `REVISION_MANUAL`, prohibición sobre partidos descartados y sobre cuotas/probabilidades/stake), §4 (secretos `.env`, `MOCK_MODE=true`, caché SQLite con `fetched_at_utc` y `ttl_seconds`, Hard Cap `DAILY_GEMINI_API_LIMIT=30`, timeout `<= 10s` / máx. `2` reintentos, `gemini_json` y `verdict`) |
@@ -169,7 +169,7 @@ from backend.core_math import STRICT
 from backend.leagues import LeagueConfig, LeagueId
 
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_SCHEMA_VERSION = "1.0.0"
 MAX_IMAGE_BYTES = 4_194_304
 
@@ -351,14 +351,14 @@ def post_json(
 | E16 | Imagen válida multimodal y `cache_key` | PNG/JPEG/WEBP válidos; dos imágenes que difieren en 1 byte | Se envía `inlineData` base64 en `POST`; generan `cache_key` distintos y **ningún** base64 queda en `params_canonical_json` |
 | E17 | `as_of_utc` / `tipoff_utc` naive o no-UTC | `datetime` naive o offset `-05:00` en `GeminiAuditRequest` | `ValidationError` / `InvalidAsOfUtcError` |
 | E18 | Aislamiento entre ligas | `LeagueConfig(NBA)` con `request.league_id = LeagueId.EUROLEAGUE` | `LeagueIsolationError` antes de caché o red |
-| E19 | Nombre de modelo inválido | `model="gemini-2.5-flash?key=leak"` o `"../evil"` | `AdapterValidationError` |
+| E19 | Nombre de modelo inválido | `model="gemini-3.5-flash-lite?key=leak"` o `"../evil"` | `AdapterValidationError` |
 | E20 | `MOCK_MODE=false` sin `GEMINI_API_KEY` | `mock_mode=False, gemini_api_key=None` | `SecretConfigurationError` (prohibido fallback silencioso a mock) |
 | E21 | Fixture ausente o corrupto en `MOCK_MODE=true` | `reports.json` inexistente, JSON inválido o `game_id` ausente | `FixtureLoadError` (y en `audit_context` jamás devuelve `APROBAR`) |
 | E22 | Matriz exhaustiva `resolve_signal_verdict` | Todas las combinaciones de `math_passed`, `None`, `audit_succeeded`, `is_stale`, `hard_cap_blocked` y `qualitative_flag` | `APROBAR` únicamente en la fila válida única (`math_passed=True`, `audit_succeeded=True`, `is_stale=False`, `hard_cap_blocked=False`, `CLEAR`) |
 
 ## 9. Escenarios verificables obligatorios (`tests/test_gemini_context.py`)
 1. **T01 — Flujo end-to-end en `MOCK_MODE=true` para NBA, Euroliga y NCAAB:** carga `tests/fixtures/gemini/<league>/reports.json` con `socket.socket` bloqueado (`MOCK_MODE_ACTIVE`), verifica los tres estados (`CLEAR → APROBAR`, `CAUTION → REVISION_MANUAL`, `BLOCK → DESCARTAR`) y `gemini_json` auditable.
-2. **T02 — `GeminiRestClient` sobre `httpx.MockTransport`:** verifica `POST /v1beta/models/gemini-2.5-flash:generateContent`, cabecera `x-goog-api-key`, `temperature=0.0`, `responseMimeType="application/json"`, `responseSchema`, hit de caché dentro de `league_config.cache_ttl_seconds` y filas en `http_response_cache` y `api_usage_log`.
+2. **T02 — `GeminiRestClient` sobre `httpx.MockTransport`:** verifica `POST /v1beta/models/gemini-3.5-flash-lite:generateContent`, cabecera `x-goog-api-key`, `temperature=0.0`, `responseMimeType="application/json"`, `responseSchema`, hit de caché dentro de `league_config.cache_ttl_seconds` y filas en `http_response_cache` y `api_usage_log`.
 3. **T03 — Auditoría exacta del Hard Cap (30/día UTC):** ejecuta 30 solicitudes distintas (`api_usage_log == 30`) y verifica que la llamada nº 31 queda bloqueada con `0` llamadas HTTP adicionales, `hard_cap_blocked=True`, `DAILY_HARD_CAP_REACHED` y `verdict == REVISION_MANUAL`.
 4. **T04 — Matriz Fail-Safe (cero `APROBAR` en fallos):** timeout, `429`, `503`, `401`, JSON corrupto, `finishReason="SAFETY"`, inyección de `ev_pct`/`odds`, caché *stale* y llamada nº 31 verifican `verdict != SignalVerdict.APROBAR` en el 100 % de los casos.
 5. **T05 — Guardia de invocación y `manual_override`:** confirma `GeminiInvocationBlockedError` con `0` uso HTTP/SQLite cuando `math_passed=False, manual_override=False`, y confirma `verdict == DESCARTAR` cuando `math_passed=False, manual_override=True` aunque Gemini responda `CLEAR`.
@@ -385,7 +385,7 @@ def post_json(
 
 ## 12. Decisiones ratificadas en aprobación (2026-12-21)
 1. **Q1 (`post_json` aditivo en `ResilientHttpClient`) — Aprobado:** añadir `post_json(...)` en `backend/adapters/http_client.py` reutilizando un helper interno `_request_json(...)` compartido con `get_json(...)` para no duplicar caché, Hard Cap, reintentos ni redacción.
-2. **Q2 (Modelo por defecto `gemini-2.5-flash`) — Aprobado:** usar `DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"` (configurable por parámetro y validado con regex estricta `^[a-zA-Z0-9._-]+$`).
+2. **Q2 (Modelo por defecto `gemini-3.5-flash-lite`, enmienda menor 2026-12-21) — Aprobado:** usar `DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"` (actualizado desde `gemini-2.5-flash` tras deprecación oficial en API para cuentas nuevas; configurable por parámetro y validado con regex estricta `^[a-zA-Z0-9._-]+$`).
 3. **Q3 (Mapeo de `QualitativeFlag.BLOCK` → `SignalVerdict.DESCARTAR`) — Aprobado:** `CLEAR` → `APROBAR` (solo con datos frescos y sin bloqueo), `CAUTION` → `REVISION_MANUAL`, `BLOCK` → `DESCARTAR` (siempre alineado con Constitución §0).
 4. **Q4 (Imagen opcional PNG/JPEG/WEBP `<= 4 MiB` con validación de *magic bytes*) — Aprobado:** rechazar MIME no soportados, buffers vacíos, imágenes mayores a `4_194_304` bytes y firmas binarias discordantes antes de consultar caché o red.
 5. **Q5 (Rechazo cerrado de `CLEAR` contradictorio) — Aprobado:** un reporte con `qualitative_flag="clear"` acompañado de `red_flags` no vacío o `load_management_risk="high"` falla validación (`INVALID_RESPONSE_SCHEMA`) y degrada a `REVISION_MANUAL`.

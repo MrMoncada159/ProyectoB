@@ -11,7 +11,7 @@ from backend.core_math import STRICT
 from backend.leagues import LeagueConfig, LeagueId
 
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_SCHEMA_VERSION = "1.0.0"
 MAX_IMAGE_BYTES = 4_194_304
 

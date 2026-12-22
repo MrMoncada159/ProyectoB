@@ -259,7 +259,7 @@ def test_t02_live_client_post_json_cache_and_usage_log(tmp_path: Path) -> None:
         sleep_fn=lambda _: None,
     )
     assert isinstance(client, GeminiRestClient)
-    assert client.model == "gemini-2.5-flash"
+    assert client.model == "gemini-3.5-flash-lite"
 
     req = _make_request()
     res = client.audit_context(league_config=cfg, request=req)
@@ -269,7 +269,7 @@ def test_t02_live_client_post_json_cache_and_usage_log(tmp_path: Path) -> None:
     assert len(calls) == 1
     assert calls[0].method == "POST"
     assert str(calls[0].url) == (
-        f"{GEMINI_API_BASE_URL}/v1beta/models/gemini-2.5-flash:generateContent"
+        f"{GEMINI_API_BASE_URL}/v1beta/models/gemini-3.5-flash-lite:generateContent"
     )
     assert calls[0].url.query == b""
     assert calls[0].headers["x-goog-api-key"] == SECRET_KEY
@@ -640,7 +640,7 @@ def test_t06_e07_secret_redaction_everywhere(
     )
     with pytest.raises(ExternalAPIError) as exc_info:
         http_client.post_json(
-            endpoint="/v1beta/models/gemini-2.5-flash:generateContent",
+            endpoint="/v1beta/models/gemini-3.5-flash-lite:generateContent",
             json_body={"a": 1},
             headers={"x-goog-api-key": SECRET_KEY},
             cache_identity={"k": "1"},
@@ -829,7 +829,7 @@ def test_e10_to_e14_e17_e19_e20_e21_validation_and_fail_closed(tmp_path: Path) -
         _make_request(news_text="   ")
 
     # E19: invalid model names rejected
-    for bad_model in ("", "gemini-2.5-flash?key=leak", "../evil", "bad model", "a" * 65, 123):
+    for bad_model in ("", "gemini-3.5-flash-lite?key=leak", "../evil", "bad model", "a" * 65, 123):
         with pytest.raises(AdapterValidationError):
             validate_model_name(bad_model)  # type: ignore[arg-type]
 
