@@ -528,6 +528,132 @@ export function renderGlobalStatusBanner(systemStatus, leagueStatus, extraWarnin
   ].join("");
 }
 
+const INJURY_STATUS_LABELS = Object.freeze({
+  out: "OUT",
+  doubtful: "DOUBTFUL",
+  questionable: "QUESTIONABLE",
+  day_to_day: "DAY-TO-DAY",
+  probable: "PROBABLE",
+  unknown: "UNKNOWN",
+});
+
+/**
+ * Summarize matchup injuries from a LeagueInjuriesSnapshot for Modo Simple cards.
+ */
+export function summarizeMatchupInjuries({
+  homeTeamId = "",
+  awayTeamId = "",
+  injuriesByTeamId = {},
+  injuriesMeta = null,
+}) {
+  if (!injuriesMeta || typeof injuriesMeta !== "object") {
+    return {
+      available: false,
+      badgeText: "",
+      badgeTone: "muted",
+      totalRelevant: 0,
+      homeEntries: [],
+      awayEntries: [],
+    };
+  }
+  const source = typeof injuriesMeta.source === "string" ? injuriesMeta.source : "";
+  if (source === "unsupported_league") {
+    return {
+      available: true,
+      badgeText: "Lesiones automaticas no disponibles en esta liga",
+      badgeTone: "muted",
+      totalRelevant: 0,
+      homeEntries: [],
+      awayEntries: [],
+    };
+  }
+  const isStaleOrDegraded =
+    injuriesMeta.degraded === true ||
+    injuriesMeta.is_stale === true ||
+    source === "unavailable";
+  const map =
+    injuriesByTeamId && typeof injuriesByTeamId === "object" ? injuriesByTeamId : {};
+  const homeEntries =
+    homeTeamId && Object.hasOwn(map, homeTeamId) && Array.isArray(map[homeTeamId]?.entries)
+      ? map[homeTeamId].entries
+      : [];
+  const awayEntries =
+    awayTeamId && Object.hasOwn(map, awayTeamId) && Array.isArray(map[awayTeamId]?.entries)
+      ? map[awayTeamId].entries
+      : [];
+
+  if (isStaleOrDegraded) {
+    return {
+      available: true,
+      badgeText: "Lesiones desactualizadas / no disponibles",
+      badgeTone: "warn",
+      totalRelevant: 0,
+      homeEntries,
+      awayEntries,
+    };
+  }
+
+  let outCount = 0;
+  let doubtfulCount = 0;
+  let questionableCount = 0;
+  let dayToDayCount = 0;
+  for (const entry of [...homeEntries, ...awayEntries]) {
+    const st = typeof entry?.status === "string" ? entry.status : "";
+    if (st === "out") outCount += 1;
+    else if (st === "doubtful") doubtfulCount += 1;
+    else if (st === "questionable") questionableCount += 1;
+    else if (st === "day_to_day") dayToDayCount += 1;
+  }
+  const totalRelevant = outCount + doubtfulCount + questionableCount + dayToDayCount;
+  if (totalRelevant === 0) {
+    return {
+      available: true,
+      badgeText: "Sin bajas relevantes (ESPN)",
+      badgeTone: "ok",
+      totalRelevant: 0,
+      homeEntries,
+      awayEntries,
+    };
+  }
+  const parts = [];
+  if (outCount > 0) parts.push(`${outCount} OUT`);
+  if (doubtfulCount > 0) parts.push(`${doubtfulCount} D`);
+  if (questionableCount > 0) parts.push(`${questionableCount} Q`);
+  if (dayToDayCount > 0) parts.push(`${dayToDayCount} DD`);
+  return {
+    available: true,
+    badgeText: `Bajas ESPN: ${parts.join(" · ")}`,
+    badgeTone: outCount > 0 ? "danger" : "warn",
+    totalRelevant,
+    homeEntries,
+    awayEntries,
+  };
+}
+
+function renderInjuryTeamList(label, entries) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return `<div class="injury-team-col"><strong>${escapeHtml(label)}</strong><p class="muted">Sin bajas reportadas.</p></div>`;
+  }
+  const items = entries
+    .map((entry) => {
+      const st = typeof entry?.status === "string" ? entry.status : "unknown";
+      const labelTxt = Object.hasOwn(INJURY_STATUS_LABELS, st)
+        ? INJURY_STATUS_LABELS[st]
+        : "UNKNOWN";
+      const ofsTag = entry?.out_for_season === true ? " / OFS" : "";
+      const detail = entry?.injury_detail ? ` — ${escapeHtml(entry.injury_detail)}` : "";
+      const comment = entry?.short_comment
+        ? `<div class="injury-comment">${escapeHtml(entry.short_comment)}</div>`
+        : "";
+      const updated = entry?.updated_at_utc
+        ? ` <span class="muted">(${escapeHtml(formatUtcTimestamp(entry.updated_at_utc))})</span>`
+        : "";
+      return `<li><span class="chip">${escapeHtml(labelTxt + ofsTag)}</span> <strong>${escapeHtml(entry?.player_name ?? "Jugador")}</strong>${detail}${updated}${comment}</li>`;
+    })
+    .join("");
+  return `<div class="injury-team-col"><strong>${escapeHtml(label)}</strong><ul class="injury-list">${items}</ul></div>`;
+}
+
 function renderTeamStatsRow(label, stats) {
   if (!stats) {
     return "";
@@ -635,6 +761,29 @@ function renderSingleSimpleCard(signal, options) {
       ].join("")
     : `<p class="muted">Sin auditoria cualitativa registrada.</p>`;
 
+  const homeTeamId =
+    gameInfo && typeof gameInfo.home_team_id === "string" ? gameInfo.home_team_id : "";
+  const awayTeamId =
+    gameInfo && typeof gameInfo.away_team_id === "string" ? gameInfo.away_team_id : "";
+  const injurySummary = summarizeMatchupInjuries({
+    homeTeamId,
+    awayTeamId,
+    injuriesByTeamId: options?.injuriesByTeamId ?? {},
+    injuriesMeta: options?.injuriesMeta ?? null,
+  });
+  const injuryBadgeHtml = injurySummary.available
+    ? `<div class="injury-badge-row"><span class="injury-pill injury-pill-${escapeHtml(injurySummary.badgeTone)}">${escapeHtml(injurySummary.badgeText)}</span></div>`
+    : "";
+  const injuryDetailHtml = injurySummary.available
+    ? [
+        `<h5>Reporte oficial de lesiones (ESPN)</h5>`,
+        `<div class="injury-team-grid">`,
+        renderInjuryTeamList(homeTeam || "Equipo local", injurySummary.homeEntries),
+        renderInjuryTeamList(awayTeam || "Equipo visitante", injurySummary.awayEntries),
+        `</div>`,
+      ].join("")
+    : "";
+
   const sigIdAttr =
     signal.signal_id !== null && signal.signal_id !== undefined
       ? escapeHtml(signal.signal_id)
@@ -647,7 +796,7 @@ function renderSingleSimpleCard(signal, options) {
   return [
     `<article class="simple-card ${cardTone}">`,
     `<div class="simple-card-head">`,
-    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${altBadge}${simBadge}</div></div>`,
+    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${altBadge}${simBadge}</div>${injuryBadgeHtml}</div>`,
     `<div class="simple-verdict">${renderCompactVerdictBadge(signal.verdict)}<div class="simple-verdict-sub">${escapeHtml(subtitle)}</div></div>`,
     `</div>`,
     `<div class="simple-bet-box">`,
@@ -674,6 +823,7 @@ function renderSingleSimpleCard(signal, options) {
     `<p class="muted">Proyeccion cruda (μ, σ): no incluida en el snapshot actual.</p>`,
     `<h5>Auditoria cualitativa (Gemini)</h5>`,
     geminiBlock,
+    injuryDetailHtml,
     details.warnings.length
       ? `<div class="banner banner-warn">${escapeHtml(details.warnings.join(" · "))}</div>`
       : "",

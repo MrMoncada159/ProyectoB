@@ -110,6 +110,8 @@ const out = [
     bankroll: 1000,
     currency: '$',
     readinessStatus: data.leagueStatus?.go_live_gate?.readiness_status || 'EN_PRUEBAS',
+    injuriesByTeamId: data.injuries?.teams || {},
+    injuriesMeta: data.injuries || null,
   }),
   renderGlossaryAccordion(),
   renderSystemStatusBar(data.systemStatus),
@@ -201,6 +203,24 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
     r_games_explicit = client.get(f"/api/v1/leagues/nba/games?as_of_utc={as_of_iso}")
     assert r_games_explicit.status_code == 200
     assert r_games_explicit.json()["games"] == games_payload["games"]
+
+    # 3c. GET /leagues/{id}/injuries (mock offline NBA, unsupported EuroLeague, 404/422)
+    r_inj = client.get("/api/v1/leagues/nba/injuries")
+    assert r_inj.status_code == 200
+    inj_json = r_inj.json()
+    assert inj_json["source"] == "mock_fixture"
+    assert inj_json["degraded"] is False
+    assert "NBA-T03" in inj_json["teams"] and "NBA-T05" in inj_json["teams"]
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in r_inj.text
+    r_inj_explicit = client.get(f"/api/v1/leagues/nba/injuries?as_of_utc={as_of_iso}")
+    assert r_inj_explicit.status_code == 200
+    r_inj_euro = client.get("/api/v1/leagues/euroleague/injuries")
+    assert r_inj_euro.status_code == 200
+    assert r_inj_euro.json()["source"] == "unsupported_league"
+    assert r_inj_euro.json()["teams"] == {}
+    assert client.get("/api/v1/leagues/unknown/injuries").status_code == 404
+    assert client.get("/api/v1/leagues/nba/injuries?as_of_utc=2027-07-17T16:00:00").status_code == 422
 
     # 4. POST /leagues/nba/analyze/slate (including alternate lines)
     r_slate = client.post(
@@ -325,12 +345,15 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
             "snapshot": snap_json,
             "metrics": metrics_json,
             "gamesById": games_by_id,
+            "injuries": inj_json,
         }
     )
     assert "MOCK_MODE ACTIVO" in rendered
     assert "EN_PRUEBAS" in rendered
     assert "Snapshot inmutable" in rendered
     assert "Mas informacion / ¿Por que?" in rendered
+    assert "Reporte oficial de lesiones (ESPN)" in rendered
+    assert ("Bajas ESPN:" in rendered) or ("Sin bajas relevantes (ESPN)" in rendered)
     assert "EV% (Valor Esperado)" in rendered
     assert games_payload["games"][0]["home_team_name"] in rendered
     assert "<details" in rendered
@@ -395,6 +418,12 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     r_live_games = live_client.get("/api/v1/leagues/nba/games")
     assert r_live_games.status_code == 200
     assert r_live_games.json()["games"] == []
+
+    r_live_inj = live_client.get("/api/v1/leagues/nba/injuries")
+    assert r_live_inj.status_code == 200
+    assert r_live_inj.json()["degraded"] is True
+    assert r_live_inj.json()["source"] == "unavailable"
+    assert r_live_inj.json()["teams"] == {}
 
     r_slate_live = live_client.post(
         "/api/v1/leagues/nba/analyze/slate",

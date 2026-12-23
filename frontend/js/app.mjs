@@ -189,6 +189,8 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         bankroll: state.practiceBankroll,
         currency: state.practiceCurrency,
         readinessStatus: safeGate.status,
+        injuriesByTeamId: state.injuriesByTeamId,
+        injuriesMeta: state.injuriesReport,
       })
     );
     setHtml(doc, "league-board", renderLeagueBoardAndGate(state.leagueStatus));
@@ -261,11 +263,19 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       return;
     }
     const lid = state.activeLeagueId;
-    const [leagueStatus, signals, metrics, scheduledResp] = await Promise.all([
+    const [leagueStatus, signals, metrics, scheduledResp, injuriesResp] = await Promise.all([
       client.getLeagueStatus(lid, asOf),
       client.listSignals(lid, currentHistoryFilters()),
       client.getMetrics(lid, asOf),
       client.listScheduledGames(lid, asOf),
+      client.getLeagueInjuries(lid, asOf).catch(() => ({
+        league_id: lid,
+        source: "unavailable",
+        degraded: true,
+        is_stale: false,
+        teams: {},
+        warnings: ["No se pudo cargar el reporte de lesiones ESPN"],
+      })),
     ]);
     if (state.activeLeagueId !== lid) {
       return;
@@ -277,6 +287,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       type: "SET_SCHEDULED_GAMES",
       payload: scheduledResp && Array.isArray(scheduledResp.games) ? scheduledResp.games : [],
     });
+    dispatch({ type: "SET_INJURIES", payload: injuriesResp });
   }
 
   async function runSafe(task) {

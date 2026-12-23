@@ -492,10 +492,33 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
       type: "SET_SCHEDULED_GAMES",
       payload: [{ game_id: "nba-1", home_team_name: "BOS", away_team_name: "LAL" }],
     });
+    state = reduceState(state, {
+      type: "SET_INJURIES",
+      payload: {
+        league_id: "nba",
+        source: "mock_fixture",
+        degraded: false,
+        is_stale: false,
+        teams: { BOS: { team_id: "BOS", team_name: "Boston", entries: [] } },
+      },
+    });
+    assert.equal(Object.hasOwn(state.injuriesByTeamId, "BOS"), true);
+    state = reduceState(state, { type: "SET_INJURIES", payload: null });
+    assert.equal(Object.keys(state.injuriesByTeamId).length, 0);
+    state = reduceState(state, {
+      type: "SET_INJURIES",
+      payload: {
+        league_id: "nba",
+        source: "mock_fixture",
+        teams: { LAL: { team_id: "LAL", team_name: "Lakers", entries: [] } },
+      },
+    });
     const switched = reduceState(state, { type: "SELECT_LEAGUE", payload: "ncaab" });
     assert.equal(switched.scheduledGames.length, 0);
     assert.equal(Object.keys(switched.gamesById).length, 0);
     assert.equal(switched.selectedGameId, "");
+    assert.equal(switched.injuriesReport, null);
+    assert.equal(Object.keys(switched.injuriesByTeamId).length, 0);
     assert.equal(switched.practiceBankroll, 500);
     assert.equal(switched.practiceCurrency, "€");
     assert.equal(switched.viewMode, "simple");

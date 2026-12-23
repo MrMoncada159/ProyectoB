@@ -1,6 +1,7 @@
 """Strict immutable Pydantic v2 contracts for Spec 08 live pipeline."""
 
 from collections.abc import Mapping
+from enum import StrEnum
 import hashlib
 import json
 from typing import Literal, Self
@@ -34,6 +35,7 @@ class CanonicalTeamEntry(BaseModel):
     stats_nba_team_id: str = Field(pattern=r"^[0-9]+$")
     tricode: str = Field(pattern=r"^[A-Z]{3}$")
     espn_tricode: str = Field(pattern=r"^[A-Z]{2,4}$")
+    espn_team_id: str = Field(pattern=r"^\d{1,2}$")
     canonical_name: str = Field(min_length=3, max_length=64)
 
 
@@ -222,13 +224,75 @@ class PipelineStatusReport(BaseModel):
     leagues: tuple[LeaguePipelineStatus, ...]
 
 
+class InjuryStatus(StrEnum):
+    """Normalized injury designation aligned with ESPN status values."""
+
+    OUT = "out"
+    DOUBTFUL = "doubtful"
+    QUESTIONABLE = "questionable"
+    DAY_TO_DAY = "day_to_day"
+    PROBABLE = "probable"
+    UNKNOWN = "unknown"
+
+
+class PlayerInjuryRecord(BaseModel):
+    """Strict normalized player injury entry strictly qualitative (zero pricing fields)."""
+
+    model_config = STRICT
+
+    player_name: str = Field(min_length=1, max_length=128)
+    status: InjuryStatus
+    raw_status: str = Field(min_length=1, max_length=64)
+    out_for_season: bool = False
+    injury_detail: str | None = Field(default=None, max_length=160)
+    return_date: str | None = Field(default=None, max_length=32)
+    short_comment: str | None = Field(default=None, max_length=280)
+    updated_at_utc: UtcDatetime
+
+
+class TeamInjuryReport(BaseModel):
+    """Normalized injury report grouped for one canonical team identifier."""
+
+    model_config = STRICT
+
+    team_id: str = Field(min_length=1, max_length=64)
+    team_name: str = Field(min_length=1, max_length=128)
+    entries: tuple[PlayerInjuryRecord, ...] = ()
+
+
+class LeagueInjuriesSnapshot(BaseModel):
+    """Causal injury snapshot exposed to Gemini orchestrator and GET /injuries."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    fetched_at_utc: UtcDatetime | None = None
+    source: Literal[
+        "espn_live",
+        "espn_cache",
+        "mock_fixture",
+        "unsupported_league",
+        "unavailable",
+    ]
+    from_cache: bool
+    is_stale: bool
+    degraded: bool
+    teams: dict[str, TeamInjuryReport]
+    warnings: tuple[str, ...] = ()
+
+
 __all__ = [
     "CanonicalTeamEntry",
     "IngestionBatchReport",
+    "InjuryStatus",
+    "LeagueInjuriesSnapshot",
     "LeaguePipelineStatus",
     "PersistedModelArtifact",
     "PipelineStatusReport",
+    "PlayerInjuryRecord",
     "ProviderQuotaStatus",
+    "TeamInjuryReport",
     "TrainingCliReport",
     "compute_canonical_payload_sha256",
 ]

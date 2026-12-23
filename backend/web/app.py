@@ -16,6 +16,7 @@ from backend.api import AppContainer, create_app
 from backend.api.dependencies import require_league_config
 from backend.core_math import STRICT
 from backend.leagues import LeagueId
+from backend.pipeline import InjuryAwareSignalOrchestrator, LeagueInjuriesSnapshot
 from backend.web.runtime import build_runtime_container
 
 DEFAULT_FRONTEND_DIR: Path = Path(__file__).resolve().parents[2] / "frontend"
@@ -118,6 +119,37 @@ def create_web_app(
             games=summaries,
         )
 
+    @app.get(
+        "/api/v1/leagues/{league_id}/injuries",
+        response_model=LeagueInjuriesSnapshot,
+    )
+    def get_league_injuries_endpoint(
+        league_id: str,
+        as_of_utc: Annotated[str | None, Query()] = None,
+    ) -> LeagueInjuriesSnapshot:
+        """Return strictly fail-safe read-only league injuries snapshot (zero secrets)."""
+        cfg = require_league_config(active_container, league_id)
+        cutoff = (
+            validate_as_of_utc(active_container.clock_fn())
+            if as_of_utc is None
+            else parse_utc_iso(as_of_utc)
+        )
+        if isinstance(active_container.orchestrator, InjuryAwareSignalOrchestrator):
+            return active_container.orchestrator.get_league_injuries(
+                cfg.league_id, cutoff
+            )
+        return LeagueInjuriesSnapshot(
+            league_id=cfg.league_id,
+            as_of_utc=cutoff,
+            fetched_at_utc=None,
+            source="unavailable",
+            from_cache=False,
+            is_stale=False,
+            degraded=True,
+            teams={},
+            warnings=("injuries_provider_not_configured",),
+        )
+
     @app.middleware("http")
     async def _security_headers_middleware(
         request: Request,
@@ -145,6 +177,7 @@ def create_web_app(
 __all__ = [
     "CSP_HEADER",
     "DEFAULT_FRONTEND_DIR",
+    "LeagueInjuriesSnapshot",
     "ScheduledGameSummary",
     "ScheduledGamesResponse",
     "create_web_app",

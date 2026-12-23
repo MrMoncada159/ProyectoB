@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 
 from backend.adapters.clock import format_utc_iso, parse_utc_iso, utc_now, validate_as_of_utc
-from backend.adapters.env_settings import EnvSettings, load_env_settings
+from backend.adapters.env_settings import EnvSettings, ExternalProvider, load_env_settings
 from backend.adapters.exceptions import DataLeakageError, FixtureLoadError
+from backend.adapters.http_client import ResilientHttpClient
 from backend.adapters.redaction import SecretRedactor
 from backend.adapters.sqlite_store import SQLiteCacheStore
 from backend.adapters.stats_contracts import GameRecord, GameStatus, TeamBoxScoreRecord
@@ -24,6 +25,10 @@ from backend.modeling import (
 )
 from backend.odds import OddsSnapshotRepository, build_odds_client
 from backend.pipeline import (
+    ESPN_NBA_BASE_URL,
+    EspnInjuriesClient,
+    InjuryAwareSignalOrchestrator,
+    MockInjuriesClient,
     PersistedModelArtifact,
     list_scheduled_games,
     load_persisted_model,
@@ -32,7 +37,6 @@ from backend.pipeline import (
 from backend.services import (
     ModelUnavailableError,
     PaperTradingRepository,
-    SignalOrchestrator,
 )
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -197,11 +201,17 @@ def _build_mock_container(
         fixtures_dir=web_fixtures_dir,
         clock_fn=_clock_fn,
     )
-    orchestrator = SignalOrchestrator(
+    injuries_client = MockInjuriesClient(
+        fixtures_dir=web_fixtures_dir,
+        redactor=redactor,
+        clock_fn=_clock_fn,
+    )
+    orchestrator = InjuryAwareSignalOrchestrator(
         stats_repo=stats_repo,
         odds_repo=odds_repo,
         paper_repo=paper_repo,
         gemini_client=gemini_client,
+        injuries_provider=injuries_client,
         redactor=redactor,
         clock_fn=_clock_fn,
     )
@@ -270,11 +280,26 @@ def _build_live_container(
         cache_store=cache_store,
         clock_fn=utc_now,
     )
-    orchestrator = SignalOrchestrator(
+    espn_http = ResilientHttpClient(
+        provider=ExternalProvider.NBA_API,
+        base_url=ESPN_NBA_BASE_URL,
+        cache_store=cache_store,
+        daily_limit=env.daily_limit_for(ExternalProvider.NBA_API),
+        redactor=redactor,
+        clock_fn=utc_now,
+    )
+    injuries_client = EspnInjuriesClient(
+        cache_store=cache_store,
+        http_client=espn_http,
+        redactor=redactor,
+        clock_fn=utc_now,
+    )
+    orchestrator = InjuryAwareSignalOrchestrator(
         stats_repo=stats_repo,
         odds_repo=odds_repo,
         paper_repo=paper_repo,
         gemini_client=gemini_client,
+        injuries_provider=injuries_client,
         redactor=redactor,
         clock_fn=utc_now,
     )

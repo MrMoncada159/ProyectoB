@@ -469,3 +469,39 @@ La interfaz de Spec 07 expuso toda la información técnica simultáneamente (ta
 
 #### Verificación
 Casos `E01–E18` y `T01–T07` de `specs/09-intuitive-ui.md`, cobertura Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, cobertura `backend/web >= 85 %` (líneas y ramas), regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0013 — Reporte automático de lesiones NBA desde ESPN, `InjuryAwareSignalOrchestrator` y visibilidad en Modo Simple
+
+- **Estado:** Aceptada (2026-12-22, junto con APROBADA SPEC 10)
+- **Fecha:** 2026-12-22
+- **Spec relacionada:** `specs/10-espn-injuries.md`
+
+#### Contexto
+En operación real (`MOCK_MODE=false`), `SignalOrchestrator` omitía a Gemini cuando no se suministraba `news_text` manual, enviando las líneas con ventaja matemática a `REVISION_MANUAL` sistemáticamente. La verificación real de solo lectura (`2026-12-22`) demostró que `GET /apis/site/v2/sports/basketball/nba/injuries` responde `HTTP 200` (`1.31 MB`, `29` equipos, `117` lesiones activas) con `shortComment`/`longComment` de alto valor en **1 sola llamada HTTP**, pero **sin `abbreviation`** a nivel de equipo (solo `id` `"1"`–`"30"` y `displayName` como `"LA Clippers"`), y omite equipos sanos como Miami Heat (`id="14"`). Por su parte, `/summary?event=<id>` sí trae `team.abbreviation` y `details.*`, pero carece de `shortComment`/`longComment` y exige 1 llamada por partido.
+
+#### Decisión
+1. **Arquitectura sin reabrir Specs 01–06 (`Q1`):** se implementa `InjuryAwareSignalOrchestrator(SignalOrchestrator)` en `backend/pipeline/espn_injuries.py`, conectado en `backend/web/runtime.py`, más el endpoint aditivo `GET /api/v1/leagues/{league_id}/injuries` en `backend/web/app.py` (conservando `len(py_files) == 3`, `AppContainer` y Specs `01–06` intactos).
+2. **`/injuries` como fuente principal + `espn_team_id` (`Q2`):** se añade `espn_team_id` (`"1"`–`"30"`) y `resolve_nba_by_espn_team_id` al catálogo estático de 30 franquicias en `backend/pipeline/canonical_teams.py`, además de un parser opcional reutilizable para el bloque `injuries` de `/summary`.
+3. **TTL corto y doble guardia `as_of_utc` (`Q3`):** `INJURIES_CACHE_TTL_SECONDS = 1200` (20 min) reutilizando `ResilientHttpClient` y `SQLiteCacheStore` bajo `ExternalProvider.NBA_API` (`len(ExternalProvider) == 4`). Solo se consulta ESPN en vivo si `abs(now_utc - as_of_utc) <= 2 h`, y toda entrada con `updated_at_utc > as_of_utc` se filtra y re-verifica en Python (`DataLeakageError`).
+4. **Inyección cualitativa, partidos sanos y fail-safe (`Q4`, `Q5`):** en snapshot fresco con `0` bajas para ambos equipos se inyecta la nota explícita `"Sin bajas reportadas por ESPN..."` para permitir que Gemini emita `APROBAR`. Si ESPN falla o la caché está *stale*/degradada, se muestra advertencia en UI pero **NO** se auto-inyecta contexto vencido a Gemini (degrada a `REVISION_MANUAL` salvo `news_text` manual).
+5. **Alcance NBA y Modo Simple (`Q6`):** soporte automático inicial para `LeagueId.NBA` (`euroleague`/`ncaab` retornan `source="unsupported_league"`, `teams={}` sin error); en **Modo Simple**, badge compacto en la tarjeta y listas local/visitante dentro de `<details>` *"Más información / ¿Por qué?"*, manteniendo exactamente `10` archivos en `frontend/`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Modificar `backend/services/` y `backend/api/` | Inyección directa en `SignalOrchestrator` | Reabre Spec 06 ya cerrada y altera `AppContainer` | Rompe aislamiento SDD (`Q1`) |
+| Consultar `/summary?event=<id>` por partido | Incluye `team.abbreviation` y posición | Pierde `shortComment`/`longComment` y gasta N llamadas/jornada | Menor contexto y mayor consumo (`Q2`) |
+| Auto-inyectar caché *stale* a Gemini | Menos `REVISION_MANUAL` durante caídas | Riesgo de aprobar partidos con lesiones desactualizadas | Viola Constitución §0 y §3 (`Q5`) |
+| Dejar `news_text=None` en partidos sanos frescos | Lógica mínima | Fuerza `REVISION_MANUAL` aunque ESPN confirme plantillas completas | Fricción innecesaria en operación real (`Q4`) |
+
+#### Consecuencias
+- **Positivas:** enriquecimiento cualitativo automático a costo \$0, `1` llamada cada `20` min para toda la NBA, cero cambios en Specs `01–06`, cero impacto en `(μ, σ)`/`EV%`/`stake`, degradación segura sin tumbar análisis y visibilidad clara para principiantes.
+- **Negativas / costes:** `/injuries` solo cubre NBA en esta spec (Euroliga/NCAAB quedan pendientes de fuente gratuita equivalente) y pesa `~1.31 MB` antes de normalizar (mitigado por el TTL de `20` min).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E16` y `T01–T07` de `specs/10-espn-injuries.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.

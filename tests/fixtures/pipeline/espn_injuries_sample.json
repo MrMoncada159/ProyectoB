@@ -1,0 +1,146 @@
+{
+  "timestamp": "2026-12-22T23:00:00Z",
+  "status": "success",
+  "season": {
+    "year": 2027,
+    "type": 2
+  },
+  "injuries": [
+    {
+      "id": "12",
+      "displayName": "LA Clippers",
+      "injuries": [
+        {
+          "status": "Out",
+          "date": "2026-12-22T18:00Z",
+          "shortComment": "Kawhi sits out due to knee management.",
+          "athlete": {
+            "displayName": "Kawhi Leonard"
+          },
+          "type": {
+            "abbreviation": "O"
+          },
+          "details": {
+            "side": "Right",
+            "location": "Leg",
+            "type": "Knee",
+            "detail": "Inflammation",
+            "returnDate": "2026-12-26",
+            "fantasyStatus": {
+              "abbreviation": "OFS"
+            }
+          }
+        },
+        {
+          "status": "Day-To-Day",
+          "date": "2026-12-22T19:00Z",
+          "shortComment": "Game-time decision.",
+          "athlete": {
+            "displayName": "Norman Powell"
+          },
+          "type": {
+            "abbreviation": "DD"
+          },
+          "details": {
+            "type": "Back"
+          }
+        },
+        {
+          "status": "Questionable",
+          "date": "2026-12-23T05:00Z",
+          "shortComment": "Future entry that must be filtered out.",
+          "athlete": {
+            "displayName": "Future Player"
+          },
+          "type": {
+            "abbreviation": "Q"
+          }
+        }
+      ]
+    },
+    {
+      "id": "27",
+      "displayName": "Washington Wizards",
+      "injuries": [
+        {
+          "status": "Doubtful",
+          "date": "2026-12-22T17:00Z",
+          "athlete": {
+            "fullName": "Kyle Kuzma"
+          },
+          "type": {
+            "abbreviation": "D"
+          }
+        },
+        {
+          "status": "Probable",
+          "date": "2026-12-22T16:30Z",
+          "athlete": {
+            "shortName": "J. Poole"
+          },
+          "type": {
+            "abbreviation": "P"
+          }
+        },
+        {
+          "status": "Listing",
+          "date": "2026-12-22T15:00Z",
+          "athlete": {
+            "displayName": "Mystery Status"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "not-a-date",
+          "athlete": {
+            "displayName": "Bad Date"
+          }
+        },
+        {
+          "status": "Out",
+          "athlete": {
+            "displayName": "No Date"
+          }
+        },
+        {
+          "status": "Out",
+          "date": "2026-12-22T14:00Z",
+          "athlete": {}
+        },
+        {
+          "status": "Out",
+          "date": "2026-12-22T14:00Z"
+        },
+        "not-a-dict"
+      ]
+    },
+    {
+      "id": "28",
+      "displayName": "Toronto Raptors",
+      "injuries": [
+        {
+          "status": "Questionable",
+          "date": "2026-12-22T20:00Z",
+          "shortComment": "Questionable ankle soreness.",
+          "athlete": {
+            "displayName": "Scottie Barnes"
+          },
+          "type": {
+            "abbreviation": "Q"
+          }
+        }
+      ]
+    },
+    {
+      "id": "99",
+      "displayName": "All-Star Team",
+      "injuries": []
+    },
+    {
+      "id": "13",
+      "displayName": "Los Angeles Lakers",
+      "injuries": "not-a-list"
+    },
+    "non-object-group"
+  ]
+}

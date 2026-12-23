@@ -7,6 +7,7 @@ import {
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
   renderSimpleSignalCards,
+  summarizeMatchupInjuries,
   summarizeSignalReason,
   translateBetHuman,
 } from "../../frontend/js/explainers.mjs";
@@ -412,5 +413,102 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     assert.equal(liveClean.includes("MODO REAL"), true);
     assert.equal(liveClean.includes("LISTA_PARA_OPERAR"), true);
     assert.equal(liveClean.includes("HARD CAP ALCANZADO"), false);
+  });
+
+  it("Spec 10 T05: summarizes matchup injuries and renders XSS-safe badge + details (E14)", () => {
+    assert.equal(summarizeMatchupInjuries({}).available, false);
+    assert.equal(
+      summarizeMatchupInjuries({
+        injuriesMeta: { source: "unsupported_league" },
+      }).badgeTone,
+      "muted"
+    );
+    assert.equal(
+      summarizeMatchupInjuries({
+        injuriesMeta: { source: "espn_cache", is_stale: true, degraded: true },
+      }).badgeTone,
+      "warn"
+    );
+    assert.equal(
+      summarizeMatchupInjuries({
+        homeTeamId: "H1",
+        awayTeamId: "A1",
+        injuriesByTeamId: {},
+        injuriesMeta: { source: "espn_live", is_stale: false, degraded: false },
+      }).badgeText,
+      "Sin bajas relevantes (ESPN)"
+    );
+
+    const mixed = summarizeMatchupInjuries({
+      homeTeamId: "H1",
+      awayTeamId: "A1",
+      injuriesByTeamId: {
+        H1: {
+          entries: [
+            { status: "out" },
+            { status: "doubtful" },
+          ],
+        },
+        A1: {
+          entries: [
+            { status: "questionable" },
+            { status: "day_to_day" },
+          ],
+        },
+      },
+      injuriesMeta: { source: "espn_live", is_stale: false, degraded: false },
+    });
+    assert.equal(mixed.badgeTone, "danger");
+    assert.equal(mixed.badgeText, "Bajas ESPN: 1 OUT · 1 D · 1 Q · 1 DD");
+
+    const html = renderSimpleSignalCards(
+      {
+        signals: [
+          {
+            signal_id: 9,
+            game_id: "g-inj",
+            market: "spread",
+            selection: "home",
+            line: -3.5,
+            verdict: "REVISION_MANUAL",
+            bookmaker_key: "pinnacle",
+            decimal_odds: 1.95,
+            breakers: [],
+          },
+        ],
+      },
+      {
+        gamesById: {
+          "g-inj": {
+            home_team_id: "H1",
+            home_team_name: "Home",
+            away_team_id: "A1",
+            away_team_name: "Away",
+          },
+        },
+        injuriesByTeamId: {
+          H1: {
+            entries: [
+              {
+                player_name: `Player ${XSS}`,
+                status: "out",
+                out_for_season: true,
+                injury_detail: `Knee ${XSS}`,
+                short_comment: `Comment ${XSS}`,
+                updated_at_utc: "2027-07-17T14:00:00.000000Z",
+              },
+            ],
+          },
+        },
+        injuriesMeta: { source: "mock_fixture", is_stale: false, degraded: false },
+      }
+    );
+    assert.equal(html.includes("Bajas ESPN: 1 OUT"), true);
+    assert.equal(html.includes("Reporte oficial de lesiones (ESPN)"), true);
+    assert.equal(html.includes("OUT / OFS"), true);
+    assert.equal(html.includes("<script>"), false);
+    assert.equal(html.includes("<input"), false);
+    assert.equal(html.includes("<textarea"), false);
+    assert.equal(html.includes("<select"), false);
   });
 });

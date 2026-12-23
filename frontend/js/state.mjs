@@ -28,6 +28,8 @@ export function createInitialState() {
     scheduledGames: Object.freeze([]),
     gamesById: Object.freeze({}),
     selectedGameId: "",
+    injuriesReport: null,
+    injuriesByTeamId: Object.freeze({}),
     leagueStatus: null,
     lastAnalysis: null,
     lastManualAudit: null,
@@ -49,6 +51,19 @@ function buildGamesById(games) {
   for (const game of games) {
     if (game && typeof game === "object" && typeof game.game_id === "string" && game.game_id) {
       map[game.game_id] = Object.freeze({ ...game });
+    }
+  }
+  return Object.freeze(map);
+}
+
+function buildInjuriesByTeamId(report) {
+  if (!report || typeof report !== "object" || !report.teams || typeof report.teams !== "object") {
+    return Object.freeze({});
+  }
+  const map = {};
+  for (const [teamId, teamReport] of Object.entries(report.teams)) {
+    if (teamId && teamReport && typeof teamReport === "object") {
+      map[teamId] = Object.freeze({ ...teamReport });
     }
   }
   return Object.freeze(map);
@@ -236,6 +251,15 @@ export function reduceState(state, action) {
         selectedGameId: typeof payload === "string" ? payload : "",
       });
 
+    case "SET_INJURIES": {
+      const report = payload && typeof payload === "object" ? payload : null;
+      return Object.freeze({
+        ...state,
+        injuriesReport: report,
+        injuriesByTeamId: buildInjuriesByTeamId(report),
+      });
+    }
+
     case "SET_SYSTEM_STATUS": {
       const status = payload && typeof payload === "object" ? payload : null;
       const nextAsOf =
@@ -270,6 +294,8 @@ export function reduceState(state, action) {
         scheduledGames: Object.freeze([]),
         gamesById: Object.freeze({}),
         selectedGameId: "",
+        injuriesReport: null,
+        injuriesByTeamId: Object.freeze({}),
         leagueStatus: null,
         lastAnalysis: null,
         lastManualAudit: null,

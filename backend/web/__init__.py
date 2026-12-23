@@ -3,6 +3,7 @@
 from backend.web.app import (
     CSP_HEADER,
     DEFAULT_FRONTEND_DIR,
+    LeagueInjuriesSnapshot,
     ScheduledGameSummary,
     ScheduledGamesResponse,
     create_web_app,
@@ -19,6 +20,7 @@ __all__ = [
     "DEFAULT_FRONTEND_DIR",
     "DEFAULT_MODELING_FIXTURES_DIR",
     "DEFAULT_WEB_FIXTURES_DIR",
+    "LeagueInjuriesSnapshot",
     "MOCK_CLOCK_UTC",
     "ScheduledGameSummary",
     "ScheduledGamesResponse",

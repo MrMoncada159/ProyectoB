@@ -165,6 +165,17 @@
   - `GET /api/v1/leagues/{league_id}/games` realiza llamadas de red externas, mezcla ligas o acepta `as_of_utc` naive/inválido.
   - Cobertura Node v26 < 80 %, `backend/web` < 85 %, regresión en cualquier paquete backend o fallo en `mypy --strict` sobre los 10 paquetes.
 
+## 10 — Reporte Automático de Lesiones desde ESPN (`specs/10-espn-injuries.md`)
+- **Estado:** [x] Completada (2026-12-22 — 29 passed Node v26 [`99.26 %` líneas / `86.63 %` ramas / `99.15 %` funcs en 7 módulos puros], 192 passed pytest [`94 %` global], `92 %` `backend/pipeline` [`espn_injuries.py` `96 %`], `90 %` `backend/web`, `94 %` `backend/services`, `95 %` `backend/api`, `99 %` `backend/gemini`, `98 %` `backend/odds`, `92 %` `backend/modeling`, `93 %` `backend/adapters`, `99 %` `backend/leagues`, `99 %` `backend/core_math`, `mypy --strict` verde en 73 archivos)
+- **Objetivo exacto:** añadir cliente/parser de lesiones NBA desde ESPN (`/injuries` 1 llamada TTL `1200 s` bajo `ExternalProvider.NBA_API` + `espn_team_id` `"1"`–`"30"` en `canonical_teams.py` + parser opcional `/summary`), doble guardia anti-leakage `as_of_utc` (ventana viva `<= 2 h` + filtro `updated_at_utc <= as_of_utc`), inyección automática fail-safe al contexto cualitativo de Gemini vía `InjuryAwareSignalOrchestrator(SignalOrchestrator)` (nota explícita en partidos sanos frescos, bloqueo de auto-inyección en caché *stale*/degradada, 0 cambios en Specs `01–06`), endpoint aditivo `GET /api/v1/leagues/{league_id}/injuries` en `backend/web/app.py` (`len(py_files) == 3`), fixture mock offline (`tests/fixtures/web/nba/injuries.json`), y badge compacto + listas local/visitante dentro de `<details>` *"Más información / ¿Por qué?"* en Modo Simple (`10` archivos en `frontend/`).
+- **Dependencias:** 01, 02, 03, 03b, 04, 05, 06, 07, 08, 08b, 09.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, ≥ 85 % en `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta en los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 10):**
+  - Las lesiones alteran `(μ, σ)`, probabilidades, `fair_odds`, `EV%` o `stake_pct`, o se auto-inyecta caché *stale*/degradada a Gemini permitiendo emitir `APROBAR`.
+  - Se filtran registros con `updated_at_utc > as_of_utc`, se consulta ESPN en vivo para `as_of_utc` histórico (`> 2 h`), o `MOCK_MODE=true` abre sockets.
+  - Se modifican Specs `01–06`, `len(py_files) != 3` en `backend/web/`, o `len(fe_files) != 10` en `frontend/`.
+  - Cobertura `backend/pipeline < 90 %`, `backend/web < 85 %`, Node v26 `< 80 %` o fallo en `mypy --strict` sobre los 10 paquetes.
+
 ---
 
 ## Riesgos y decisiones pendientes

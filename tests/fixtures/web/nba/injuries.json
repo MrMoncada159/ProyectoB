@@ -1,0 +1,53 @@
+{
+  "fetched_at_utc": "2027-07-17T15:30:00.000000Z",
+  "teams": {
+    "NBA-T03": {
+      "team_id": "NBA-T03",
+      "team_name": "Team NBA-T03",
+      "entries": [
+        {
+          "player_name": "Alero titular",
+          "status": "questionable",
+          "raw_status": "Questionable",
+          "out_for_season": false,
+          "injury_detail": "Hamstring",
+          "return_date": "2027-07-18",
+          "short_comment": "Decision previa al salto inicial tras molestias musculares.",
+          "updated_at_utc": "2027-07-17T14:30:00.000000Z"
+        }
+      ]
+    },
+    "NBA-T05": {
+      "team_id": "NBA-T05",
+      "team_name": "Team NBA-T05",
+      "entries": [
+        {
+          "player_name": "Base titular",
+          "status": "out",
+          "raw_status": "Out",
+          "out_for_season": false,
+          "injury_detail": "Rest",
+          "return_date": "2027-07-19",
+          "short_comment": "Descartado por protocolo de descanso de ultima hora.",
+          "updated_at_utc": "2027-07-17T15:00:00.000000Z"
+        }
+      ]
+    },
+    "NBA-T06": {
+      "team_id": "NBA-T06",
+      "team_name": "Team NBA-T06",
+      "entries": [
+        {
+          "player_name": "Pivot suplente",
+          "status": "out",
+          "raw_status": "Out",
+          "out_for_season": true,
+          "injury_detail": "Knee - ACL",
+          "return_date": null,
+          "short_comment": "Fuera por el resto de la temporada.",
+          "updated_at_utc": "2027-07-10T18:00:00.000000Z"
+        }
+      ]
+    }
+  }
+}
