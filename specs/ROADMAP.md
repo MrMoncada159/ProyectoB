@@ -26,6 +26,9 @@
 | 07 | `07-frontend-ui.md` | [x] Completada | 06 | ≥ 80 % |
 | 08 | `08-live-pipeline.md` | [x] Completada | 01, 02, 03, 03b, 04, 05, 06, 07 | ≥ 90 % (`backend/pipeline/`) |
 | 08b | `08b-espn-ingestor.md` | [x] Completada | 01–08 | ≥ 90 % (`backend/pipeline/`) |
+| 09 | `09-intuitive-ui.md` | [x] Completada | 01–08b | ≥ 80 % UI / ≥ 85 % (`backend/web/`) |
+| 10 | `10-espn-injuries.md` | [x] Completada | 01–09 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
+| 11 | `11-model-v2-features.md` | [x] Completada | 01, 02, 03, 03b, 08, 08b | ≥ 90 % (`backend/modeling/` y `backend/pipeline/`) |
 
 ---
 
@@ -175,6 +178,18 @@
   - Se filtran registros con `updated_at_utc > as_of_utc`, se consulta ESPN en vivo para `as_of_utc` histórico (`> 2 h`), o `MOCK_MODE=true` abre sockets.
   - Se modifican Specs `01–06`, `len(py_files) != 3` en `backend/web/`, o `len(fe_files) != 10` en `frontend/`.
   - Cobertura `backend/pipeline < 90 %`, `backend/web < 85 %`, Node v26 `< 80 %` o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 11 — Salto Matemático del Modelo v2 (`specs/11-model-v2-features.md`)
+- **Estado:** [x] Completada (2026-12-23 — 29 passed Node v26 [`99.26 %` líneas / `86.63 %` ramas / `99.15 %` funcs], 203 passed pytest [`95 %` global], `99 %` `core_math`, `99 %` `leagues`, `93 %` `adapters`, `94 %` `modeling` [`arenas.py 98 %`, `sos.py 98 %`, `features.py 99 %`, `projection.py 96 %`, `walk_forward.py 93 %`], `98 %` `odds`, `99 %` `gemini`, `94 %` `services`, `95 %` `api`, `90 %` `web`, `93 %` `pipeline` [`ablation.py 100 %`, `cli.py 97 %`, `trainer.py 100 %`], `mypy --strict` verde en `76` archivos, `data/models/nba.json` `v1` SHA-256 intacto)
+- **Objetivo exacto:** añadir 4 familias causales (`< as_of_utc - 4 h`) sin APIs ni dependencias nuevas (`sos` vía Ridge cerrado SPD, `recency` exponencial rápida `fast - long` preservando `WindowStats` `v1`, `travel` con catálogo estático de 30 arenas NBA `"132"`–`"161"` y degradación neutra `0.0` en Euroliga/NCAAB/sede neutral manteniendo `road_trip_length` activo, y `matchups` de estilo para Totals/Spread), regularización Ridge independiente (`ridge_alpha_spread`/`ridge_alpha_total`), compatibilidad SHA-256 `v1`/`v2` transparente con `SignalOrchestrator` y `runtime.py`, y ablación offline (`ablate-model`) con puerta estricta `beats_baseline and beats_v1`, sin tocar Specs `01–07`, `09` ni `10`.
+- **Dependencias:** 01, 02, 03, 03b, 08, 08b.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/modeling/` y `backend/pipeline/`, regresión intacta en los otros 8 paquetes backend y Node v26 (≥ 80 %), `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 11):**
+  - Ruptura de tests existentes de Specs `01–10` o fallo de validación `artifact_sha256` en artefactos `v1` existentes.
+  - Cualquier fuga temporal (`>= as_of_utc - 4 h`) en SOS/Recency/Travel/Matchups o mezcla entre ligas.
+  - Violación de antisimetría en Spread o simetría en Total en sede neutral (`> 1e-9`).
+  - Promoción a `data/models/{league_id}.json` de un candidato `v2` sin cumplir `beats_baseline and beats_v1`.
+  - Modificación no autorizada de Specs `01–07`, `09` o `10`, cobertura por debajo de umbral o fallo en `mypy --strict` / escáner AST anti-`KFold`.
 
 ---
 

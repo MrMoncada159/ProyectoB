@@ -1,5 +1,6 @@
 """Strictly causal feature engineering with completion buffer and league isolation."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import math
@@ -8,16 +9,22 @@ from backend.adapters.clock import format_utc_iso, validate_as_of_utc
 from backend.adapters.stats_contracts import GameRecord, GameStatus, TeamBoxScoreRecord
 from backend.adapters.stats_repository import StatsHistoryRepository
 from backend.leagues import LeagueConfig
+from backend.modeling.arenas import compute_travel_context
 from backend.modeling.contracts import (
     BACK_TO_BACK_HOURS,
+    DEFAULT_OPP_FG3_PCT_FALLBACK,
+    DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    DEFAULT_SOS_RIDGE_ALPHA,
     GAME_COMPLETION_BUFFER,
     LEAGUE_REFERENCE_MIN_TEAM_GAMES,
     THREE_IN_FOUR_WINDOW,
     LeagueReference,
     MatchupFeatures,
+    MatchupFeaturesV2,
     MissingReason,
     TargetGame,
     TeamFeatureSnapshot,
+    TeamV2Snapshot,
     WindowStats,
 )
 from backend.modeling.exceptions import (
@@ -25,12 +32,17 @@ from backend.modeling.exceptions import (
     FeatureComputationError,
     LeagueIsolationError,
 )
+from backend.modeling.sos import solve_causal_sos_raw
 
 
 @dataclass(frozen=True, slots=True)
 class _TeamGameMetrics:
     game_id: str
     team_id: str
+    opponent_team_id: str
+    home_team_id: str
+    is_home: bool
+    is_neutral_site: bool
     tipoff_utc: datetime
     efg_pct: float
     tov_pct: float
@@ -41,6 +53,8 @@ class _TeamGameMetrics:
     opp_tov_pct: float
     opp_ftr: float
     three_par: float
+    opp_three_par: float
+    opp_fg3_pct: float
     pace: float
     ortg: float
     drtg: float
@@ -56,6 +70,8 @@ def _compute_team_game_metrics(
     opp: TeamBoxScoreRecord,
     overtime_periods: int,
     regulation_minutes: int,
+    home_team_id: str | None = None,
+    is_neutral_site: bool = False,
 ) -> _TeamGameMetrics:
     poss_team = _possessions(team)
     poss_opp = _possessions(opp)
@@ -84,9 +100,24 @@ def _compute_team_game_metrics(
             f"Zero rebound denominator in game {team.game_id!r} for team {team.team_id!r}"
         )
 
+    opp_three_par = float(opp.fg3a) / float(opp.fga)
+    if opp.fg3a > 0:
+        opp_fg3_pct = min(1.0, max(0.0, float(opp.fg3m) / float(opp.fg3a)))
+    else:
+        opp_fg3_pct = DEFAULT_OPP_FG3_PCT_FALLBACK
+
+    resolved_home_id = (
+        home_team_id
+        if home_team_id is not None
+        else (team.team_id if team.is_home else opp.team_id)
+    )
     return _TeamGameMetrics(
         game_id=team.game_id,
         team_id=team.team_id,
+        opponent_team_id=opp.team_id,
+        home_team_id=resolved_home_id,
+        is_home=team.is_home,
+        is_neutral_site=is_neutral_site,
         tipoff_utc=team.tipoff_utc,
         efg_pct=(float(team.fgm) + 0.5 * float(team.fg3m)) / float(team.fga),
         tov_pct=float(team.turnovers) / tov_denom_team,
@@ -97,9 +128,25 @@ def _compute_team_game_metrics(
         opp_tov_pct=float(opp.turnovers) / tov_denom_opp,
         opp_ftr=float(opp.ftm) / float(opp.fga),
         three_par=float(team.fg3a) / float(team.fga),
+        opp_three_par=opp_three_par,
+        opp_fg3_pct=opp_fg3_pct,
         pace=pace,
         ortg=ortg,
         drtg=drtg,
+    )
+
+
+def _weighted_decay_avg(
+    rows: list[_TeamGameMetrics],
+    attr_getter: Callable[[_TeamGameMetrics], float],
+    half_life_games: float,
+) -> float:
+    recent = list(reversed(rows))
+    weights = [0.5 ** (idx / half_life_games) for idx in range(len(recent))]
+    weight_sum = math.fsum(weights)
+    return (
+        math.fsum(w * attr_getter(row) for w, row in zip(weights, recent, strict=True))
+        / weight_sum
     )
 
 
@@ -259,12 +306,16 @@ def _pair_and_compute_metrics(
             opp=away_box,
             overtime_periods=game.overtime_periods,
             regulation_minutes=league_config.regulation_minutes,
+            home_team_id=game.home_team_id,
+            is_neutral_site=game.is_neutral_site,
         )
         away_metrics = _compute_team_game_metrics(
             team=away_box,
             opp=home_box,
             overtime_periods=game.overtime_periods,
             regulation_minutes=league_config.regulation_minutes,
+            home_team_id=game.home_team_id,
+            is_neutral_site=game.is_neutral_site,
         )
         all_metrics.extend((home_metrics, away_metrics))
         by_team.setdefault(home_metrics.team_id, []).append(home_metrics)
@@ -276,6 +327,42 @@ def _pair_and_compute_metrics(
     return all_metrics, by_team
 
 
+def _build_team_v2_snapshot(
+    *,
+    team_rows: list[_TeamGameMetrics],
+    sos_rating: tuple[float, float, float],
+    long_window_games: int,
+    recency_half_life_games: float,
+    travel_km: float,
+    abs_tz_shift: float,
+    road_trip_length: int,
+) -> TeamV2Snapshot:
+    long_slice = team_rows[-long_window_games:]
+    long_half_life = long_window_games / 2.0
+    return TeamV2Snapshot(
+        ortg_sos=sos_rating[0],
+        drtg_sos=sos_rating[1],
+        pace_sos=sos_rating[2],
+        ortg_fast=_weighted_decay_avg(team_rows, lambda r: r.ortg, recency_half_life_games),
+        drtg_fast=_weighted_decay_avg(team_rows, lambda r: r.drtg, recency_half_life_games),
+        pace_fast=_weighted_decay_avg(team_rows, lambda r: r.pace, recency_half_life_games),
+        efg_fast=_weighted_decay_avg(team_rows, lambda r: r.efg_pct, recency_half_life_games),
+        tov_fast=_weighted_decay_avg(team_rows, lambda r: r.tov_pct, recency_half_life_games),
+        orb_fast=_weighted_decay_avg(team_rows, lambda r: r.orb_pct, recency_half_life_games),
+        drb_fast=_weighted_decay_avg(team_rows, lambda r: r.drb_pct, recency_half_life_games),
+        ftr_fast=_weighted_decay_avg(team_rows, lambda r: r.ftr, recency_half_life_games),
+        opp_three_par=_weighted_decay_avg(
+            long_slice, lambda r: r.opp_three_par, long_half_life
+        ),
+        opp_fg3_pct=_weighted_decay_avg(
+            long_slice, lambda r: r.opp_fg3_pct, long_half_life
+        ),
+        travel_km=travel_km,
+        abs_tz_shift=abs_tz_shift,
+        road_trip_length=road_trip_length,
+    )
+
+
 class FeatureBuilder:
     """Strictly causal matchup feature builder isolated to a single league."""
 
@@ -284,9 +371,26 @@ class FeatureBuilder:
         *,
         repository: StatsHistoryRepository,
         league_config: LeagueConfig,
+        sos_ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
+        recency_half_life_games: float = DEFAULT_RECENCY_HALF_LIFE_GAMES,
+        include_v2_features: bool = True,
     ) -> None:
+        if not math.isfinite(sos_ridge_alpha) or sos_ridge_alpha <= 0.0:
+            raise ValueError(
+                f"sos_ridge_alpha must be finite and > 0, got {sos_ridge_alpha!r}"
+            )
+        if not math.isfinite(recency_half_life_games) or not (
+            0.5 < recency_half_life_games <= 20.0
+        ):
+            raise ValueError(
+                "recency_half_life_games must be finite and in (0.5, 20.0], "
+                f"got {recency_half_life_games!r}"
+            )
         self._repository = repository
         self._league_config = league_config
+        self._sos_ridge_alpha = sos_ridge_alpha
+        self._recency_half_life_games = recency_half_life_games
+        self._include_v2_features = include_v2_features
 
     def build_matchup_features(
         self,
@@ -366,6 +470,64 @@ class FeatureBuilder:
         if league_ref is None:
             reasons.append(MissingReason.LEAGUE_REFERENCE_UNAVAILABLE)
 
+        v2_features: MatchupFeaturesV2 | None = None
+        if not reasons and self._include_v2_features and league_ref is not None:
+            sos_rows = [
+                (
+                    row.game_id,
+                    row.tipoff_utc,
+                    row.team_id,
+                    row.opponent_team_id,
+                    row.is_home,
+                    row.is_neutral_site,
+                    row.ortg,
+                    row.pace,
+                )
+                for row in all_metrics
+            ]
+            sos_ratings = solve_causal_sos_raw(
+                sos_rows,
+                lg_ortg=league_ref.lg_ortg,
+                lg_pace=league_ref.lg_pace,
+                ridge_alpha=self._sos_ridge_alpha,
+            )
+            travel_ctx = compute_travel_context(
+                league_id=self._league_config.league_id,
+                home_team_id=target.home_team_id,
+                away_team_id=target.away_team_id,
+                is_neutral_site=target.is_neutral_site,
+                home_prev_games=[
+                    (r.home_team_id, r.is_home, r.is_neutral_site) for r in home_rows
+                ],
+                away_prev_games=[
+                    (r.home_team_id, r.is_home, r.is_neutral_site) for r in away_rows
+                ],
+            )
+            v2_features = MatchupFeaturesV2(
+                sos_ridge_alpha=self._sos_ridge_alpha,
+                recency_half_life_games=self._recency_half_life_games,
+                home=_build_team_v2_snapshot(
+                    team_rows=home_rows,
+                    sos_rating=sos_ratings[target.home_team_id],
+                    long_window_games=self._league_config.rolling_games_long,
+                    recency_half_life_games=self._recency_half_life_games,
+                    travel_km=travel_ctx.home.travel_km,
+                    abs_tz_shift=travel_ctx.home.abs_tz_shift,
+                    road_trip_length=travel_ctx.home.road_trip_length,
+                ),
+                away=_build_team_v2_snapshot(
+                    team_rows=away_rows,
+                    sos_rating=sos_ratings[target.away_team_id],
+                    long_window_games=self._league_config.rolling_games_long,
+                    recency_half_life_games=self._recency_half_life_games,
+                    travel_km=travel_ctx.away.travel_km,
+                    abs_tz_shift=travel_ctx.away.abs_tz_shift,
+                    road_trip_length=travel_ctx.away.road_trip_length,
+                ),
+                away_at_altitude=travel_ctx.away_at_altitude,
+                altitude_game=travel_ctx.altitude_game,
+            )
+
         return MatchupFeatures(
             league_id=self._league_config.league_id,
             game_id=target.game_id,
@@ -379,4 +541,5 @@ class FeatureBuilder:
             league_reference=league_ref,
             critical_data_complete=not reasons,
             missing_reasons=tuple(reasons),
+            v2_features=v2_features,
         )

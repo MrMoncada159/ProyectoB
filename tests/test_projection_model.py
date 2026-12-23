@@ -852,7 +852,7 @@ def test_t08_static_hygiene_backend_modeling() -> None:
     )
 
     py_files = sorted(MODELING_DIR.rglob("*.py"))
-    assert len(py_files) == 7
+    assert len(py_files) == 9
     for py_file in py_files:
         source = py_file.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(py_file))

@@ -12,7 +12,12 @@ from backend.adapters.env_settings import ExternalProvider
 from backend.adapters.stats_contracts import AdapterWarning, UtcDatetime
 from backend.core_math import STRICT
 from backend.leagues import LeagueId
-from backend.modeling import FittedProjectionModel, WalkForwardReport
+from backend.modeling import (
+    FittedProjectionModel,
+    ModelHyperparams,
+    WalkForwardConfig,
+    WalkForwardReport,
+)
 
 
 def compute_canonical_payload_sha256(payload_dict: Mapping[str, object]) -> str:
@@ -282,7 +287,92 @@ class LeagueInjuriesSnapshot(BaseModel):
     warnings: tuple[str, ...] = ()
 
 
+class AblationVariantResult(BaseModel):
+    """Out-of-sample walk-forward evaluation for one candidate in an ablation run."""
+
+    model_config = STRICT
+
+    name: str = Field(min_length=1, max_length=64)
+    hyperparams: ModelHyperparams
+    spread_nll: float
+    spread_crps: float = Field(ge=0.0)
+    total_nll: float
+    total_crps: float = Field(ge=0.0)
+    combined_nll: float
+    combined_crps: float = Field(ge=0.0)
+    spread_nll_delta_vs_v1: float
+    total_nll_delta_vs_v1: float
+    combined_nll_delta_vs_v1: float
+    combined_crps_delta_vs_v1: float
+    beats_baseline: bool
+    beats_v1: bool
+    n_features_spread: int = Field(ge=1)
+    n_features_total: int = Field(ge=1)
+    n_folds: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _validate_combined(self) -> Self:
+        if abs(self.combined_nll - (self.spread_nll + self.total_nll)) > 1e-12:
+            raise ValueError("combined_nll must equal spread_nll + total_nll")
+        if abs(self.combined_crps - (self.spread_crps + self.total_crps)) > 1e-12:
+            raise ValueError("combined_crps must equal spread_crps + total_crps")
+        expected_comb_nll_delta = (
+            self.spread_nll_delta_vs_v1 + self.total_nll_delta_vs_v1
+        )
+        if abs(self.combined_nll_delta_vs_v1 - expected_comb_nll_delta) > 1e-12:
+            raise ValueError(
+                "combined_nll_delta_vs_v1 must equal spread + total NLL deltas"
+            )
+        return self
+
+
+class PromotionDecision(BaseModel):
+    """Explicit outcome of the strict v2 ablation PromotionGate."""
+
+    model_config = STRICT
+
+    promoted: bool
+    selected_variant: str | None = None
+    reason: str = Field(min_length=1, max_length=500)
+    artifact_path: str | None = None
+    artifact_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _validate_decision(self) -> Self:
+        if self.promoted:
+            if (
+                self.selected_variant is None
+                or self.artifact_path is None
+                or self.artifact_sha256 is None
+            ):
+                raise ValueError(
+                    "promoted=True requires selected_variant, artifact_path, and artifact_sha256"
+                )
+        elif self.artifact_path is not None or self.artifact_sha256 is not None:
+            raise ValueError(
+                "promoted=False must not declare artifact_path or artifact_sha256"
+            )
+        return self
+
+
+class AblationReport(BaseModel):
+    """Structured offline walk-forward ablation comparison of v1 vs. v2 families."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    evaluation_as_of_utc: UtcDatetime
+    walk_forward_config: WalkForwardConfig
+    baseline_variant: str = "v1_baseline_model"
+    variants: tuple[AblationVariantResult, ...] = Field(min_length=6)
+    best_candidate_variant: str | None = None
+    promotion: PromotionDecision
+
+
 __all__ = [
+    "AblationReport",
+    "AblationVariantResult",
     "CanonicalTeamEntry",
     "IngestionBatchReport",
     "InjuryStatus",
@@ -291,6 +381,7 @@ __all__ = [
     "PersistedModelArtifact",
     "PipelineStatusReport",
     "PlayerInjuryRecord",
+    "PromotionDecision",
     "ProviderQuotaStatus",
     "TeamInjuryReport",
     "TrainingCliReport",

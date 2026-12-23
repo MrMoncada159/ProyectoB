@@ -20,6 +20,8 @@ from backend.modeling.contracts import (
     REST_CAP_HOURS,
     SIGMA_MAX,
     SIGMA_MIN,
+    FeatureFamily,
+    FeatureVersion,
     FittedBaselineModel,
     FittedMarketModel,
     FittedProjectionModel,
@@ -55,16 +57,74 @@ TOTAL_FEATURE_NAMES: tuple[str, ...] = (
     "sum_three_in_four",
 )
 
+_SPREAD_FAMILY_FEATURE_NAMES: dict[FeatureFamily, tuple[str, ...]] = {
+    FeatureFamily.SOS: ("s_margin_sos",),
+    FeatureFamily.RECENCY: ("delta_net_momentum", "delta_ff_momentum"),
+    FeatureFamily.TRAVEL: (
+        "delta_travel_km",
+        "delta_tz_shift",
+        "away_at_altitude",
+        "delta_road_trip",
+    ),
+    FeatureFamily.MATCHUPS: (
+        "delta_three_pt_matchup",
+        "delta_ftr_matchup",
+        "delta_reb_matchup",
+    ),
+}
+
+_TOTAL_FAMILY_FEATURE_NAMES: dict[FeatureFamily, tuple[str, ...]] = {
+    FeatureFamily.SOS: ("s_total_sos",),
+    FeatureFamily.RECENCY: ("sum_pace_momentum", "sum_scoring_env_momentum"),
+    FeatureFamily.TRAVEL: (
+        "sum_travel_km",
+        "sum_tz_shift",
+        "altitude_game",
+        "sum_road_trip",
+    ),
+    FeatureFamily.MATCHUPS: (
+        "pace_interaction",
+        "three_pt_matchup",
+        "ftr_matchup",
+        "reb_matchup",
+    ),
+}
+
 _LOG_SIGMA_MIN = math.log(SIGMA_MIN)
 _LOG_SIGMA_MAX = math.log(SIGMA_MAX)
 _RESIDUAL_STD_FLOOR = 1e-9
 _LOG_SIGMA_BOUND_TOL = 1e-15
+_HYPERPARAM_MATCH_TOL = 1e-12
 
 FloatArray = npt.NDArray[np.float64]
 
 
-def _extract_structural_features(
+def feature_names_for_hyperparams(
+    market: MarketType,
+    hyperparams: ModelHyperparams,
+) -> tuple[str, ...]:
+    """Return ordered feature names for a market under the given v1/v2 hyperparameters."""
+    base = (
+        SPREAD_FEATURE_NAMES
+        if market is MarketType.SPREAD
+        else TOTAL_FEATURE_NAMES
+    )
+    if hyperparams.feature_version is FeatureVersion.V1:
+        return base
+    family_map = (
+        _SPREAD_FAMILY_FEATURE_NAMES
+        if market is MarketType.SPREAD
+        else _TOTAL_FAMILY_FEATURE_NAMES
+    )
+    extra: list[str] = []
+    for family in hyperparams.enabled_families:
+        extra.extend(family_map[family])
+    return base + tuple(extra)
+
+
+def _extract_features_for_hyperparams(
     features: MatchupFeatures,
+    hyperparams: ModelHyperparams,
 ) -> tuple[list[float], list[float], float, float]:
     home_short = features.home.short
     home_long = features.home.long
@@ -124,6 +184,101 @@ def _extract_structural_features(
     ]
     v_3par = 0.5 * (home_long.three_par + away_long.three_par)
     v_pace = pace_proj_long
+
+    if hyperparams.feature_version is FeatureVersion.V1:
+        return x_spread, x_total, v_3par, v_pace
+
+    v2 = features.v2_features
+    if v2 is None:
+        raise ModelConfigMismatchError(
+            f"Model requires v2_features for game {features.game_id!r}, got None"
+        )
+    if (
+        abs(v2.sos_ridge_alpha - hyperparams.sos_ridge_alpha) > _HYPERPARAM_MATCH_TOL
+        or abs(v2.recency_half_life_games - hyperparams.recency_half_life_games)
+        > _HYPERPARAM_MATCH_TOL
+    ):
+        raise ModelConfigMismatchError(
+            "v2_features hyperparameters do not match fitted model: "
+            f"features(sos={v2.sos_ridge_alpha}, recency={v2.recency_half_life_games}) != "
+            f"model(sos={hyperparams.sos_ridge_alpha}, "
+            f"recency={hyperparams.recency_half_life_games})"
+        )
+
+    hv = v2.home
+    av = v2.away
+    for family in hyperparams.enabled_families:
+        if family is FeatureFamily.SOS:
+            pace_proj_sos = hv.pace_sos * av.pace_sos / league_ref.lg_pace
+            ortg_exp_h_sos = hv.ortg_sos + av.drtg_sos - league_ref.lg_ortg
+            ortg_exp_a_sos = av.ortg_sos + hv.drtg_sos - league_ref.lg_ortg
+            x_spread.append(pace_proj_sos * (ortg_exp_h_sos - ortg_exp_a_sos) / 100.0)
+            x_total.append(pace_proj_sos * (ortg_exp_h_sos + ortg_exp_a_sos) / 100.0)
+        elif family is FeatureFamily.RECENCY:
+            net_mom_h = (hv.ortg_fast - hv.drtg_fast) - (home_long.ortg - home_long.drtg)
+            net_mom_a = (av.ortg_fast - av.drtg_fast) - (away_long.ortg - away_long.drtg)
+            ff_mom_h = (
+                (hv.efg_fast - home_long.efg_pct)
+                - (hv.tov_fast - home_long.tov_pct)
+                + 0.5 * (hv.orb_fast - home_long.orb_pct)
+                + 0.25 * (hv.ftr_fast - home_long.ftr)
+            )
+            ff_mom_a = (
+                (av.efg_fast - away_long.efg_pct)
+                - (av.tov_fast - away_long.tov_pct)
+                + 0.5 * (av.orb_fast - away_long.orb_pct)
+                + 0.25 * (av.ftr_fast - away_long.ftr)
+            )
+            pace_mom_h = hv.pace_fast - home_long.pace
+            pace_mom_a = av.pace_fast - away_long.pace
+            env_mom_h = (hv.ortg_fast + hv.drtg_fast) - (home_long.ortg + home_long.drtg)
+            env_mom_a = (av.ortg_fast + av.drtg_fast) - (away_long.ortg + away_long.drtg)
+            x_spread.extend((net_mom_h - net_mom_a, ff_mom_h - ff_mom_a))
+            x_total.extend((pace_mom_h + pace_mom_a, env_mom_h + env_mom_a))
+        elif family is FeatureFamily.TRAVEL:
+            x_spread.extend(
+                (
+                    (hv.travel_km - av.travel_km) / 1000.0,
+                    hv.abs_tz_shift - av.abs_tz_shift,
+                    1.0 if v2.away_at_altitude else 0.0,
+                    float(hv.road_trip_length - av.road_trip_length),
+                )
+            )
+            x_total.extend(
+                (
+                    (hv.travel_km + av.travel_km) / 1000.0,
+                    hv.abs_tz_shift + av.abs_tz_shift,
+                    1.0 if v2.altitude_game else 0.0,
+                    float(hv.road_trip_length + av.road_trip_length),
+                )
+            )
+        elif family is FeatureFamily.MATCHUPS:
+            pace_inter = (
+                (home_long.pace - league_ref.lg_pace)
+                * (away_long.pace - league_ref.lg_pace)
+                / league_ref.lg_pace
+            )
+            t3_tot = (
+                home_long.three_par * av.opp_three_par
+                + away_long.three_par * hv.opp_three_par
+            )
+            ftr_tot = home_long.ftr * away_long.opp_ftr + away_long.ftr * home_long.opp_ftr
+            reb_tot = (
+                home_long.orb_pct * (1.0 - away_long.drb_pct)
+                + away_long.orb_pct * (1.0 - home_long.drb_pct)
+            )
+            t3_diff = (
+                home_long.three_par * av.opp_fg3_pct
+                - away_long.three_par * hv.opp_fg3_pct
+            )
+            ftr_diff = home_long.ftr * away_long.opp_ftr - away_long.ftr * home_long.opp_ftr
+            reb_diff = (
+                home_long.orb_pct * (1.0 - away_long.drb_pct)
+                - away_long.orb_pct * (1.0 - home_long.drb_pct)
+            )
+            x_spread.extend((t3_diff, ftr_diff, reb_diff))
+            x_total.extend((pace_inter, t3_tot, ftr_tot, reb_tot))
+
     return x_spread, x_total, v_3par, v_pace
 
 
@@ -177,8 +332,8 @@ def _fit_market_model(
     df: float | None,
     hyperparams: ModelHyperparams,
 ) -> FittedMarketModel:
+    feature_names = feature_names_for_hyperparams(market, hyperparams)
     if market is MarketType.SPREAD:
-        feature_names = SPREAD_FEATURE_NAMES
         center: FloatArray = np.zeros(x_raw.shape[1], dtype=np.float64)
         rms = np.sqrt(np.mean(x_raw[:, 1:] ** 2, axis=0))
         rms_safe = np.where(rms == 0.0, 1.0, rms)
@@ -186,7 +341,6 @@ def _fit_market_model(
             (np.array([1.0], dtype=np.float64), rms_safe)
         )
     else:
-        feature_names = TOTAL_FEATURE_NAMES
         means = np.mean(x_raw[:, 1:], axis=0)
         center = np.concatenate((np.array([0.0], dtype=np.float64), means))
         sds = np.std(x_raw[:, 1:], axis=0)
@@ -194,8 +348,15 @@ def _fit_market_model(
         scale = np.concatenate((np.array([1.0], dtype=np.float64), sds_safe))
 
     x_scaled = (x_raw - center) / scale
-    penalty = np.diag(np.array([0.0, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64))
-    gram = x_scaled.T @ x_scaled + hyperparams.ridge_alpha * penalty
+    penalty_diag = np.concatenate(
+        (
+            np.array([0.0], dtype=np.float64),
+            np.ones(x_raw.shape[1] - 1, dtype=np.float64),
+        )
+    )
+    penalty = np.diag(penalty_diag)
+    alpha = hyperparams.effective_ridge_alpha(market)
+    gram = x_scaled.T @ x_scaled + alpha * penalty
     rhs = x_scaled.T @ y
 
     try:
@@ -304,7 +465,10 @@ def _compute_model_version(
         payload, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
-    return f"{league_config.league_id.value}-ridge-logsigma-v1-{digest}"
+    return (
+        f"{league_config.league_id.value}-ridge-logsigma-"
+        f"{hyperparams.feature_version.value}-{digest}"
+    )
 
 
 def fit_projection_model(
@@ -331,7 +495,9 @@ def fit_projection_model(
     y_total_rows: list[float] = []
 
     for sample in samples:
-        x_s, x_t, v_3par, v_pace = _extract_structural_features(sample.features)
+        x_s, x_t, v_3par, v_pace = _extract_features_for_hyperparams(
+            sample.features, hyperparams
+        )
         spread_rows.append(x_s)
         total_rows.append(x_t)
         v3_rows.append(v_3par)
@@ -576,7 +742,23 @@ def project(
             features=features,
         )
 
-    x_spread, x_total, v_3par, v_pace = _extract_structural_features(features)
+    expected_spread_names = feature_names_for_hyperparams(
+        MarketType.SPREAD, model.hyperparams
+    )
+    expected_total_names = feature_names_for_hyperparams(
+        MarketType.TOTAL, model.hyperparams
+    )
+    if (
+        model.spread.feature_names != expected_spread_names
+        or model.total.feature_names != expected_total_names
+    ):
+        raise ModelConfigMismatchError(
+            "Model feature_names do not match model.hyperparams schema"
+        )
+
+    x_spread, x_total, v_3par, v_pace = _extract_features_for_hyperparams(
+        features, model.hyperparams
+    )
     spread_proj = _predict_market(
         market_model=model.spread,
         x_raw=x_spread,
@@ -604,3 +786,13 @@ def project(
         total=total_proj,
         features=features,
     )
+
+
+__all__ = [
+    "SPREAD_FEATURE_NAMES",
+    "TOTAL_FEATURE_NAMES",
+    "feature_names_for_hyperparams",
+    "fit_baseline_model",
+    "fit_projection_model",
+    "project",
+]

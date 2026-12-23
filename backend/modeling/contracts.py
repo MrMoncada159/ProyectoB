@@ -5,7 +5,7 @@ from enum import StrEnum
 import json
 from typing import Annotated, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_serializer, model_validator
 
 from backend.adapters.clock import format_utc_iso
 from backend.adapters.stats_contracts import GameRecord, GameStatus, UtcDatetime
@@ -31,8 +31,39 @@ LEAGUE_REFERENCE_MIN_TEAM_GAMES = 20
 SIGMA_MIN = 1.0
 SIGMA_MAX = 50.0
 MIN_TRAIN_SAMPLES = 30
+DEFAULT_SOS_RIDGE_ALPHA = 10.0
+DEFAULT_RECENCY_HALF_LIFE_GAMES = 3.0
+DEFAULT_OPP_FG3_PCT_FALLBACK = 0.35
 
 Ratio = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class FeatureVersion(StrEnum):
+    """Supported causal feature schema versions for projection models."""
+
+    V1 = "v1"
+    V2 = "v2"
+
+
+class FeatureFamily(StrEnum):
+    """Optional causal feature families introduced in Spec 11 (model v2)."""
+
+    SOS = "sos"
+    RECENCY = "recency"
+    TRAVEL = "travel"
+    MATCHUPS = "matchups"
+
+
+CANONICAL_FAMILY_ORDER: tuple[FeatureFamily, ...] = (
+    FeatureFamily.SOS,
+    FeatureFamily.RECENCY,
+    FeatureFamily.TRAVEL,
+    FeatureFamily.MATCHUPS,
+)
+
+_CANONICAL_FAMILY_INDEX: dict[FeatureFamily, int] = {
+    family: idx for idx, family in enumerate(CANONICAL_FAMILY_ORDER)
+}
 
 
 class ModelHyperparams(BaseModel):
@@ -43,6 +74,75 @@ class ModelHyperparams(BaseModel):
     ridge_alpha: float = Field(default=1.0, ge=0.0, le=10_000.0)
     z_clip: float = Field(default=3.0, gt=0.0, le=5.0)
     sigma_theta_bound: float = Field(default=0.5, gt=0.0, le=1.0)
+    feature_version: FeatureVersion = FeatureVersion.V1
+    enabled_families: tuple[FeatureFamily, ...] = ()
+    ridge_alpha_spread: float | None = Field(default=None, ge=0.0, le=10_000.0)
+    ridge_alpha_total: float | None = Field(default=None, ge=0.0, le=10_000.0)
+    sos_ridge_alpha: float = Field(
+        default=DEFAULT_SOS_RIDGE_ALPHA, gt=0.0, le=10_000.0
+    )
+    recency_half_life_games: float = Field(
+        default=DEFAULT_RECENCY_HALF_LIFE_GAMES, gt=0.5, le=20.0
+    )
+
+    @model_validator(mode="after")
+    def _validate_version_and_families(self) -> Self:
+        if self.feature_version is FeatureVersion.V1:
+            if self.enabled_families:
+                raise ValueError(
+                    "feature_version='v1' requires enabled_families to be empty"
+                )
+            return self
+
+        if not self.enabled_families:
+            raise ValueError(
+                "feature_version='v2' requires at least one enabled feature family"
+            )
+        if len(set(self.enabled_families)) != len(self.enabled_families):
+            raise ValueError("enabled_families must not contain duplicates")
+        order_indices = [_CANONICAL_FAMILY_INDEX[f] for f in self.enabled_families]
+        if order_indices != sorted(order_indices):
+            raise ValueError(
+                "enabled_families must follow canonical order "
+                f"{tuple(f.value for f in CANONICAL_FAMILY_ORDER)}"
+            )
+        return self
+
+    def effective_ridge_alpha(self, market: MarketType) -> float:
+        """Return market-specific ridge alpha, falling back to shared ridge_alpha."""
+        if market is MarketType.SPREAD and self.ridge_alpha_spread is not None:
+            return self.ridge_alpha_spread
+        if market is MarketType.TOTAL and self.ridge_alpha_total is not None:
+            return self.ridge_alpha_total
+        return self.ridge_alpha
+
+    @model_serializer(mode="plain")
+    def _serialize_backward_compatible(self) -> dict[str, object]:
+        is_legacy_v1 = (
+            self.feature_version is FeatureVersion.V1
+            and not self.enabled_families
+            and self.ridge_alpha_spread is None
+            and self.ridge_alpha_total is None
+            and self.sos_ridge_alpha == DEFAULT_SOS_RIDGE_ALPHA
+            and self.recency_half_life_games == DEFAULT_RECENCY_HALF_LIFE_GAMES
+        )
+        if is_legacy_v1:
+            return {
+                "ridge_alpha": self.ridge_alpha,
+                "z_clip": self.z_clip,
+                "sigma_theta_bound": self.sigma_theta_bound,
+            }
+        return {
+            "ridge_alpha": self.ridge_alpha,
+            "z_clip": self.z_clip,
+            "sigma_theta_bound": self.sigma_theta_bound,
+            "feature_version": self.feature_version.value,
+            "enabled_families": [family.value for family in self.enabled_families],
+            "ridge_alpha_spread": self.ridge_alpha_spread,
+            "ridge_alpha_total": self.ridge_alpha_total,
+            "sos_ridge_alpha": self.sos_ridge_alpha,
+            "recency_half_life_games": self.recency_half_life_games,
+        }
 
 
 class WalkForwardConfig(BaseModel):
@@ -176,6 +276,42 @@ class LeagueReference(BaseModel):
     team_games_used: int = Field(ge=LEAGUE_REFERENCE_MIN_TEAM_GAMES)
 
 
+class TeamV2Snapshot(BaseModel):
+    """Causal Spec 11 v2 team indicators (SOS, fast recency, 3P defense, travel)."""
+
+    model_config = STRICT
+
+    ortg_sos: float = Field(gt=0.0, le=250.0)
+    drtg_sos: float = Field(gt=0.0, le=250.0)
+    pace_sos: float = Field(gt=0.0, le=200.0)
+    ortg_fast: float = Field(gt=0.0, le=250.0)
+    drtg_fast: float = Field(gt=0.0, le=250.0)
+    pace_fast: float = Field(gt=0.0, le=200.0)
+    efg_fast: Ratio
+    tov_fast: Ratio
+    orb_fast: Ratio
+    drb_fast: Ratio
+    ftr_fast: float = Field(ge=0.0, le=2.0)
+    opp_three_par: Ratio
+    opp_fg3_pct: Ratio
+    travel_km: float = Field(ge=0.0, le=5000.0)
+    abs_tz_shift: float = Field(ge=0.0, le=3.0)
+    road_trip_length: int = Field(ge=0, le=6)
+
+
+class MatchupFeaturesV2(BaseModel):
+    """Causal Spec 11 v2 extension payload attached when critical data is complete."""
+
+    model_config = STRICT
+
+    sos_ridge_alpha: float = Field(gt=0.0, le=10_000.0)
+    recency_half_life_games: float = Field(gt=0.5, le=20.0)
+    home: TeamV2Snapshot
+    away: TeamV2Snapshot
+    away_at_altitude: bool
+    altitude_game: bool
+
+
 class MatchupFeatures(BaseModel):
     """Auditable strictly causal feature snapshot for a single matchup."""
 
@@ -193,6 +329,7 @@ class MatchupFeatures(BaseModel):
     league_reference: LeagueReference | None
     critical_data_complete: bool
     missing_reasons: tuple[MissingReason, ...]
+    v2_features: MatchupFeaturesV2 | None = None
 
     @model_validator(mode="after")
     def _validate_matchup(self) -> Self:
@@ -222,6 +359,8 @@ class MatchupFeatures(BaseModel):
     def features_json(self) -> str:
         """Serialize features as deterministic canonical JSON with 27-char UTC timestamps."""
         payload = self.model_dump(mode="json")
+        if self.v2_features is None:
+            payload.pop("v2_features", None)
         payload["as_of_utc"] = format_utc_iso(self.as_of_utc)
         payload["data_cutoff_utc"] = format_utc_iso(self.data_cutoff_utc)
         payload["tipoff_utc"] = format_utc_iso(self.tipoff_utc)
@@ -319,7 +458,7 @@ class FittedProjectionModel(BaseModel):
     league_id: LeagueId
     season: str = Field(min_length=4, max_length=32)
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v1-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
     )
     fit_as_of_utc: UtcDatetime
     trained_through_utc: UtcDatetime
@@ -332,7 +471,10 @@ class FittedProjectionModel(BaseModel):
 
     @model_validator(mode="after")
     def _validate_model(self) -> Self:
-        expected_prefix = f"{self.league_id.value}-ridge-logsigma-v1-"
+        expected_prefix = (
+            f"{self.league_id.value}-ridge-logsigma-"
+            f"{self.hyperparams.feature_version.value}-"
+        )
         if not self.model_version.startswith(expected_prefix):
             raise ValueError(
                 f"model_version {self.model_version!r} must start with {expected_prefix!r}"
@@ -405,7 +547,7 @@ class ProjectionResult(BaseModel):
     game_id: str = Field(min_length=1, max_length=128)
     as_of_utc: UtcDatetime
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v1-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
     )
     critical_data_complete: bool
     spread: MarketProjection | None
@@ -483,7 +625,7 @@ class FoldMetrics(BaseModel):
     test_end_utc: UtcDatetime
     n_train: int = Field(ge=MIN_TRAIN_SAMPLES)
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v1-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
     )
     spread: MarketFoldMetrics
     total: MarketFoldMetrics

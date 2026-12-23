@@ -1,5 +1,6 @@
 """Live operational pipeline for ingestion, walk-forward training, persistence, and CLI."""
 
+from backend.pipeline.ablation import BASELINE_VARIANT_NAME, run_model_ablation
 from backend.pipeline.api_basketball_ingestor import (
     ApiBasketballIngestor,
     parse_api_basketball_games_payload,
@@ -15,6 +16,8 @@ from backend.pipeline.canonical_teams import (
 )
 from backend.pipeline.cli import build_parser, inspect_pipeline_status, main
 from backend.pipeline.contracts import (
+    AblationReport,
+    AblationVariantResult,
     CanonicalTeamEntry,
     IngestionBatchReport,
     InjuryStatus,
@@ -23,6 +26,7 @@ from backend.pipeline.contracts import (
     PersistedModelArtifact,
     PipelineStatusReport,
     PlayerInjuryRecord,
+    PromotionDecision,
     ProviderQuotaStatus,
     TeamInjuryReport,
     TrainingCliReport,
@@ -82,7 +86,10 @@ from backend.pipeline.nba_bulk import (
 from backend.pipeline.trainer import train_and_persist_league_model
 
 __all__ = [
+    "AblationReport",
+    "AblationVariantResult",
     "ApiBasketballIngestor",
+    "BASELINE_VARIANT_NAME",
     "CacheEntryNotFoundError",
     "CanonicalTeamEntry",
     "CanonicalTeamNotFoundError",
@@ -114,6 +121,7 @@ __all__ = [
     "PipelineError",
     "PipelineStatusReport",
     "PlayerInjuryRecord",
+    "PromotionDecision",
     "ProviderQuotaStatus",
     "TeamInjuryReport",
     "TrainingCliReport",
@@ -145,5 +153,6 @@ __all__ = [
     "resolve_nba_by_espn_tricode",
     "resolve_nba_by_stats_id",
     "resolve_nba_by_tricode",
+    "run_model_ablation",
     "train_and_persist_league_model",
 ]

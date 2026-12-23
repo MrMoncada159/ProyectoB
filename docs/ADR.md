@@ -505,3 +505,42 @@ En operación real (`MOCK_MODE=false`), `SignalOrchestrator` omitía a Gemini cu
 
 #### Verificación
 Casos `E01–E16` y `T01–T07` de `specs/10-espn-injuries.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0014 — Modelo v2 causal (SOS Ridge, forma reciente rápida, 30 arenas NBA, matchups), regularización por mercado y ablación offline
+
+- **Estado:** Aceptada (2026-12-23, junto con APROBADA SPEC 11)
+- **Fecha:** 2026-12-23
+- **Spec relacionada:** `specs/11-model-v2-features.md`
+
+#### Contexto
+En el entrenamiento real `v1` sobre los `419` partidos `FINAL` de NBA `2026-2027` en `data/engine.db`, **Spread** superó fácilmente al baseline incluso con regularización baja (`ridge_alpha = 1.0`, `nll_improvement ≈ +0.0407`), mientras que **Total** requirió una contracción fuerte (`ridge_alpha = 100.0`) para obtener una mejora modesta (`+0.006245` NLL, `+0.146712` CRPS). Además, el `data/models/nba.json` `v1` actual está firmado con `artifact_sha256` sobre el esquema exacto de `ModelHyperparams`, y `SignalOrchestrator` (`backend/services/orchestrator.py`, Spec 06 cerrada) instancia `FeatureBuilder(repository=..., league_config=...)` sin argumentos extra ni conciencia de versiones de features.
+
+#### Decisión
+1. **Solver SOS con Ridge cerrado determinista (`Q1`):** `backend/modeling/sos.py` resuelve en cada corte temporal (`< as_of_utc - 4 h`) dos sistemas Ridge SPD cerrados (`numpy.linalg.solve`, `O(T³)`, `sos_ridge_alpha = 10.0`, equipos en orden lexicográfico) para estimar `ortg_sos`, `drtg_sos`, `beta_hca` y `pace_sos`, generando `s_margin_sos` (antisimétrico) y `s_total_sos` (simétrico).
+2. **Forma reciente rápida como momentum adicional (`Q2`):** en vez de alterar el validador `WindowStats.half_life_games == window_games / 2.0` de `v1`, se añade un perfil exponencial rápido (`recency_half_life_games = 3.0`) expresado como momentum `fast - long` para Spread (`delta_net_momentum`, `delta_ff_momentum`) y Total (`sum_pace_momentum`, `sum_scoring_env_momentum`).
+3. **Catálogo estático de 30 arenas NBA sin ciclo de paquetes (`Q3`):** `backend/modeling/arenas.py` define `NBA_ARENAS` indexado por `api_basketball_team_id` (`"132"`–`"161"`, `ALTITUDE_HIGH_M = 1200 m` para `DEN` y `UTA`, husos estándar). Distancia Haversine, cambio de huso y altitud degradan limpiamente a `0.0` / `False` en sede neutral, Euroliga y NCAAB, mientras `road_trip_length` permanece activo en las 3 ligas.
+4. **Ablación offline y puerta estricta `beats_v1` (`Q4`):** `backend/pipeline/ablation.py` y `python -m backend.pipeline ablate-model` evalúan de forma 100 % offline las 6 variantes base (`v1_baseline_model`, `v2_plus_sos`, `v2_plus_recency`, `v2_plus_travel`, `v2_plus_matchups`, `v2_all`) más `v2_winning_subset` si exactamente `2` o `3` familias individuales mejoran `combined_nll` frente a `v1`. Solo promueve si `beats_baseline == True`, `combined_nll(v2) < combined_nll(v1)` y `combined_crps(v2) < combined_crps(v1)`, permitiendo elegir el mejor subconjunto ganador.
+5. **Regularización independiente por mercado (`Q5`):** `ModelHyperparams` añade `ridge_alpha_spread` y `ridge_alpha_total` opcionales (heredando `ridge_alpha` si son `None`) y configurables explícitamente en `train-model` y `ablate-model`, evitando grids ciegos sobre el conjunto de prueba.
+6. **Compatibilidad transparente con Spec 06 y SHA-256 `v1` (`Q6`):** `FeatureBuilder` calcula `v2_features` automáticamente cuando `critical_data_complete=True` (con guarda anti-skew train/serve en `project(...)`), `model_version` amplía su regex a `v[12]` verificando coherencia con `feature_version`, y `ModelHyperparams` usa `@model_serializer` retrocompatible para emitir únicamente las 3 claves `v1` cuando todos los campos nuevos están en sus defaults, preservando exacto el `artifact_sha256` del `data/models/nba.json` `v1` existente sin tocar Specs `01–07`, `09` ni `10`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Iteración fija tipo KenPom para SOS | Cercano a la literatura clásica | Sin unicidad garantizada ni convergencia en 1 paso | Ridge SPD es convexo, único y determinista (`Q1`) |
+| Reemplazar `half_life_games` de `WindowStats` `v1` | Menos campos | Rompe el validador de Spec 03b y hashes `v1` | Viola retrocompatibilidad (`Q2`) |
+| Importar `canonical_teams.py` desde `backend/modeling/` | Reutiliza el listado de 30 IDs | Crea dependencia cíclica `modeling -> pipeline` | `backend/modeling/arenas.py` mantiene capas limpias (`Q3`) |
+| Forzar `v2_all` en promoción | Regla única | Familias ruidosas pueden degradar un mercado | Seleccionar el mejor subconjunto ganador mejora generalización (`Q4`) |
+| Barrido automático de grid de alphas dentro de `ablate-model` | Automatiza tuning | Riesgo de sobreajuste al set de prueba *walk-forward* | Alphas explícitos por CLI preservan rigor científico (`Q5`) |
+| Editar `SignalOrchestrator` o romper SHA-256 `v1` | Esquema plano único | Reabre Spec 06 cerrada e invalida `data/models/nba.json` | `@model_serializer` + `FeatureBuilder` automático mantienen cero regresiones (`Q6`) |
+
+#### Consecuencias
+- **Positivas:** mayor expresividad causal (`sos`, `recency`, `travel`, `matchups`), regularización desacoplada Spread vs. Total, validación científica reproducible antes de promover `v2`, cero APIs nuevas, cero dependencias nuevas y compatibilidad byte-a-byte con `v1` y Specs `01–10`.
+- **Negativas / costes:** el vector de features de `v2_all` aumenta de `6/6` a `16/17` (mitigado por Ridge y ablación de subconjuntos) y las arenas de Euroliga/NCAAB quedan pendientes de coordenadas verificadas (mitigado por degradación neutra `0.0` y `road_trip_length` activo).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E14` y `T01–T08` de `specs/11-model-v2-features.md`, cobertura `>= 90 %` líneas y ramas en `backend/modeling/` y `backend/pipeline/`, regresión intacta de los otros 8 paquetes backend y Node v26 (`>= 80 %`), `mypy --strict` sobre los 10 paquetes y escáner AST anti-`KFold` en verde.

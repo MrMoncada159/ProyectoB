@@ -32,9 +32,19 @@ from backend.adapters.stats_api_basketball import API_BASKETBALL_BASE_URL
 from backend.adapters.stats_nba_api import NBA_API_BASE_URL
 from backend.adapters.stats_repository import StatsHistoryRepository
 from backend.leagues import LeagueConfig, LeagueId, load_all_league_configs
-from backend.modeling import ModelHyperparams, WalkForwardConfig
+from backend.modeling import (
+    CANONICAL_FAMILY_ORDER,
+    DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    DEFAULT_SOS_RIDGE_ALPHA,
+    FeatureFamily,
+    FeatureVersion,
+    ModelHyperparams,
+    WalkForwardConfig,
+)
+from backend.pipeline.ablation import run_model_ablation
 from backend.pipeline.api_basketball_ingestor import ApiBasketballIngestor
 from backend.pipeline.contracts import (
+    AblationReport,
     IngestionBatchReport,
     LeaguePipelineStatus,
     PipelineStatusReport,
@@ -63,7 +73,27 @@ from backend.pipeline.trainer import train_and_persist_league_model
 _LEAGUE_CHOICES: tuple[str, ...] = tuple(lid.value for lid in LeagueId)
 _HISTORY_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "espn", "nba_api", "api_basketball")
 _SCHEDULE_PROVIDER_CHOICES: tuple[str, ...] = ("auto", "espn", "api_basketball")
+_FEATURE_VERSION_CHOICES: tuple[str, ...] = tuple(fv.value for fv in FeatureVersion)
 _PIPELINE_LOGGER = logging.getLogger("backend.pipeline")
+
+
+def _parse_families_arg(raw: str | None) -> tuple[FeatureFamily, ...]:
+    if raw is None or not raw.strip():
+        return ()
+    tokens = [part.strip().lower() for part in raw.split(",") if part.strip()]
+    parsed: list[FeatureFamily] = []
+    for token in tokens:
+        try:
+            family = FeatureFamily(token)
+        except ValueError as exc:
+            valid = ", ".join(f.value for f in CANONICAL_FAMILY_ORDER)
+            raise ValueError(
+                f"Unknown feature family {token!r}. Expected one of: {valid}"
+            ) from exc
+        if family in parsed:
+            raise ValueError(f"Duplicate feature family in --families: {token!r}")
+        parsed.append(family)
+    return tuple(f for f in CANONICAL_FAMILY_ORDER if f in parsed)
 
 
 def _install_pipeline_redactor(redactor: SecretRedactor) -> None:
@@ -128,10 +158,59 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--min-train-games", type=int, default=80)
     p_train.add_argument("--test-block-games", type=int, default=20)
     p_train.add_argument("--ridge-alpha", type=float, default=1.0)
+    p_train.add_argument(
+        "--feature-version",
+        choices=_FEATURE_VERSION_CHOICES,
+        default=FeatureVersion.V1.value,
+    )
+    p_train.add_argument(
+        "--families",
+        default=None,
+        help="Familias v2 separadas por coma: sos,recency,travel,matchups.",
+    )
+    p_train.add_argument("--ridge-alpha-spread", type=float, default=None)
+    p_train.add_argument("--ridge-alpha-total", type=float, default=None)
+    p_train.add_argument(
+        "--sos-ridge-alpha",
+        type=float,
+        default=DEFAULT_SOS_RIDGE_ALPHA,
+    )
+    p_train.add_argument(
+        "--recency-half-life",
+        type=float,
+        default=DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    )
     p_train.add_argument("--allow-below-baseline", action="store_true")
     p_train.add_argument("--db", type=Path, default=None)
     p_train.add_argument("--models-dir", type=Path, default=None)
     p_train.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_ablate = sub.add_parser(
+        "ablate-model",
+        help="Evaluar ablacion offline v1 vs. familias v2 sobre los mismos folds.",
+    )
+    p_ablate.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_ablate.add_argument("--season", required=True)
+    p_ablate.add_argument("--as-of-utc", default=None)
+    p_ablate.add_argument("--min-train-games", type=int, default=80)
+    p_ablate.add_argument("--test-block-games", type=int, default=20)
+    p_ablate.add_argument("--ridge-alpha", type=float, default=100.0)
+    p_ablate.add_argument("--ridge-alpha-spread", type=float, default=None)
+    p_ablate.add_argument("--ridge-alpha-total", type=float, default=None)
+    p_ablate.add_argument(
+        "--sos-ridge-alpha",
+        type=float,
+        default=DEFAULT_SOS_RIDGE_ALPHA,
+    )
+    p_ablate.add_argument(
+        "--recency-half-life",
+        type=float,
+        default=DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    )
+    p_ablate.add_argument("--promote-best", action="store_true")
+    p_ablate.add_argument("--db", type=Path, default=None)
+    p_ablate.add_argument("--models-dir", type=Path, default=None)
+    p_ablate.add_argument("--json", dest="json_sub", action="store_true")
 
     p_status = sub.add_parser(
         "status",
@@ -271,6 +350,25 @@ def _format_training_text(report: TrainingCliReport) -> str:
         f"override={report.allow_below_baseline_override} "
         f"ruta={report.artifact_path} sha256={report.artifact_sha256[:12]}"
     )
+
+
+def _format_ablation_text(report: AblationReport) -> str:
+    lines = [
+        f"[ABLACION {report.league_id.value} {report.season}] "
+        f"as_of={report.evaluation_as_of_utc.isoformat()} "
+        f"mejor={report.best_candidate_variant or 'ninguno'} "
+        f"promovido={report.promotion.promoted}",
+        "Variante               | Feat(S/T) | dNLL_S   | dNLL_T   | dNLL_Tot | dCRPS_Tot | Base | v1",
+    ]
+    for var in report.variants:
+        lines.append(
+            f"{var.name:<22} | {var.n_features_spread:>2}/{var.n_features_total:<2}     | "
+            f"{var.spread_nll_delta_vs_v1:>+8.5f} | {var.total_nll_delta_vs_v1:>+8.5f} | "
+            f"{var.combined_nll_delta_vs_v1:>+8.5f} | {var.combined_crps_delta_vs_v1:>+9.5f} | "
+            f"{str(var.beats_baseline):<5}| {var.beats_v1}"
+        )
+    lines.append(f"Promocion: {report.promotion.reason}")
+    return "\n".join(lines)
 
 
 def _format_status_text(report: PipelineStatusReport) -> str:
@@ -657,11 +755,53 @@ def main(
             )
             return 2 if (sched_report.partial or sched_report.hard_cap_blocked) else 0
 
+        if command == "ablate-model":
+            eval_as_of = (
+                validate_as_of_utc(clock_fn())
+                if args.as_of_utc is None
+                else parse_utc_iso(str(args.as_of_utc))
+            )
+            ablation_report = run_model_ablation(
+                db_path=env.sqlite_db_path,
+                models_dir=models_dir,
+                league_config=league_config,
+                season=str(args.season),
+                evaluation_as_of_utc=eval_as_of,
+                walk_forward_config=WalkForwardConfig(
+                    min_train_games=int(args.min_train_games),
+                    test_block_games=int(args.test_block_games),
+                ),
+                ridge_alpha=float(args.ridge_alpha),
+                ridge_alpha_spread=(
+                    None
+                    if args.ridge_alpha_spread is None
+                    else float(args.ridge_alpha_spread)
+                ),
+                ridge_alpha_total=(
+                    None
+                    if args.ridge_alpha_total is None
+                    else float(args.ridge_alpha_total)
+                ),
+                sos_ridge_alpha=float(args.sos_ridge_alpha),
+                recency_half_life_games=float(args.recency_half_life),
+                promote_best=bool(args.promote_best),
+                clock_fn=clock_fn,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=ablation_report.model_dump_json(indent=2),
+                text_payload=_format_ablation_text(ablation_report),
+                redactor=redactor,
+            )
+            return 0
+
         fit_as_of = (
             validate_as_of_utc(clock_fn())
             if args.as_of_utc is None
             else parse_utc_iso(str(args.as_of_utc))
         )
+        enabled_families = _parse_families_arg(args.families)
         train_report = train_and_persist_league_model(
             db_path=env.sqlite_db_path,
             models_dir=models_dir,
@@ -672,7 +812,23 @@ def main(
                 min_train_games=int(args.min_train_games),
                 test_block_games=int(args.test_block_games),
             ),
-            hyperparams=ModelHyperparams(ridge_alpha=float(args.ridge_alpha)),
+            hyperparams=ModelHyperparams(
+                ridge_alpha=float(args.ridge_alpha),
+                feature_version=FeatureVersion(str(args.feature_version)),
+                enabled_families=enabled_families,
+                ridge_alpha_spread=(
+                    None
+                    if args.ridge_alpha_spread is None
+                    else float(args.ridge_alpha_spread)
+                ),
+                ridge_alpha_total=(
+                    None
+                    if args.ridge_alpha_total is None
+                    else float(args.ridge_alpha_total)
+                ),
+                sos_ridge_alpha=float(args.sos_ridge_alpha),
+                recency_half_life_games=float(args.recency_half_life),
+            ),
             allow_below_baseline=bool(args.allow_below_baseline),
             clock_fn=clock_fn,
         )

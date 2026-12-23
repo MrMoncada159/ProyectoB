@@ -1,5 +1,6 @@
 """Expanding chronological walk-forward validation isolated per league."""
 
+from collections.abc import Sequence
 from datetime import datetime
 import math
 
@@ -8,6 +9,8 @@ from backend.adapters.stats_repository import StatsHistoryRepository
 from backend.core_math import MarketType
 from backend.leagues import LeagueConfig
 from backend.modeling.contracts import (
+    DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    DEFAULT_SOS_RIDGE_ALPHA,
     GAME_COMPLETION_BUFFER,
     MIN_TRAIN_SAMPLES,
     FoldMetrics,
@@ -61,16 +64,16 @@ def _summarize_market(
     )
 
 
-def run_walk_forward(
+def build_walk_forward_samples(
     *,
     repository: StatsHistoryRepository,
     league_config: LeagueConfig,
     season: str,
     evaluation_as_of_utc: datetime,
-    config: WalkForwardConfig = WalkForwardConfig(),
-    hyperparams: ModelHyperparams = ModelHyperparams(),
-) -> WalkForwardReport:
-    """Run expanding chronological walk-forward evaluation against a constant baseline."""
+    sos_ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
+    recency_half_life_games: float = DEFAULT_RECENCY_HALF_LIFE_GAMES,
+) -> tuple[int, int, list[TrainingSample]]:
+    """Build strictly causal season-to-date eligible TrainingSample rows once."""
     validated_eval = validate_as_of_utc(evaluation_as_of_utc)
     universe_cutoff = validated_eval - GAME_COMPLETION_BUFFER
     raw_games = repository.list_completed_games(
@@ -80,7 +83,12 @@ def run_walk_forward(
     )
     universe = sorted(raw_games, key=lambda g: (g.tipoff_utc, g.game_id))
 
-    builder = FeatureBuilder(repository=repository, league_config=league_config)
+    builder = FeatureBuilder(
+        repository=repository,
+        league_config=league_config,
+        sos_ridge_alpha=sos_ridge_alpha,
+        recency_half_life_games=recency_half_life_games,
+    )
     eligible: list[TrainingSample] = []
     n_skipped = 0
     for game in universe:
@@ -92,6 +100,26 @@ def run_walk_forward(
             eligible.append(TrainingSample.from_game(features, game))
         else:
             n_skipped += 1
+    return len(universe), n_skipped, eligible
+
+
+def evaluate_walk_forward_samples(
+    *,
+    league_config: LeagueConfig,
+    season: str,
+    evaluation_as_of_utc: datetime,
+    n_games_universe: int,
+    n_skipped_incomplete: int,
+    eligible: Sequence[TrainingSample],
+    config: WalkForwardConfig = WalkForwardConfig(),
+    hyperparams: ModelHyperparams = ModelHyperparams(),
+) -> WalkForwardReport:
+    """Evaluate expanding chronological walk-forward folds over prebuilt samples."""
+    validated_eval = validate_as_of_utc(evaluation_as_of_utc)
+    if n_games_universe != len(eligible) + n_skipped_incomplete:
+        raise ValueError(
+            "n_games_universe must equal len(eligible) + n_skipped_incomplete"
+        )
 
     min_required = config.min_train_games + config.test_block_games
     if len(eligible) < min_required:
@@ -290,11 +318,48 @@ def run_walk_forward(
         evaluation_as_of_utc=validated_eval,
         config=config,
         hyperparams=hyperparams,
-        n_games_universe=len(universe),
+        n_games_universe=n_games_universe,
         n_eligible=len(eligible),
-        n_skipped_incomplete=n_skipped,
+        n_skipped_incomplete=n_skipped_incomplete,
         folds=tuple(folds),
         spread=spread_summary,
         total=total_summary,
         beats_baseline=spread_summary.beats_baseline and total_summary.beats_baseline,
     )
+
+
+def run_walk_forward(
+    *,
+    repository: StatsHistoryRepository,
+    league_config: LeagueConfig,
+    season: str,
+    evaluation_as_of_utc: datetime,
+    config: WalkForwardConfig = WalkForwardConfig(),
+    hyperparams: ModelHyperparams = ModelHyperparams(),
+) -> WalkForwardReport:
+    """Run expanding chronological walk-forward evaluation against a constant baseline."""
+    n_universe, n_skipped, eligible = build_walk_forward_samples(
+        repository=repository,
+        league_config=league_config,
+        season=season,
+        evaluation_as_of_utc=evaluation_as_of_utc,
+        sos_ridge_alpha=hyperparams.sos_ridge_alpha,
+        recency_half_life_games=hyperparams.recency_half_life_games,
+    )
+    return evaluate_walk_forward_samples(
+        league_config=league_config,
+        season=season,
+        evaluation_as_of_utc=evaluation_as_of_utc,
+        n_games_universe=n_universe,
+        n_skipped_incomplete=n_skipped,
+        eligible=eligible,
+        config=config,
+        hyperparams=hyperparams,
+    )
+
+
+__all__ = [
+    "build_walk_forward_samples",
+    "evaluate_walk_forward_samples",
+    "run_walk_forward",
+]
