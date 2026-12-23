@@ -1026,6 +1026,39 @@ summary:focus-visible {
   margin-top: 0.15rem;
 }
 
+.lm-line {
+  margin-top: 0.25rem;
+}
+
+.lm-badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  font-family: var(--mono);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.lm-badge-fav {
+  background: var(--ok-bg);
+  color: #a7f3d0;
+  border-color: var(--ok);
+}
+
+.lm-badge-unfav {
+  background: var(--danger-bg);
+  color: #fecaca;
+  border-color: var(--danger);
+}
+
+.lm-badge-flat {
+  background: var(--slate-bg);
+  color: #cbd5e1;
+  border-color: #64748b;
+}
+
 @media (max-width: 640px) {
   .app-header {
     padding: 0.85rem 1rem;

@@ -43,14 +43,19 @@ from backend.modeling import (
 )
 from backend.pipeline.ablation import run_model_ablation
 from backend.pipeline.api_basketball_ingestor import ApiBasketballIngestor
+from backend.pipeline.closing_odds import capture_closing_odds_for_league
 from backend.pipeline.contracts import (
     AblationReport,
+    AutoSettleReport,
+    ClosingOddsCaptureReport,
+    DailySyncReport,
     IngestionBatchReport,
     LeaguePipelineStatus,
     PipelineStatusReport,
     ProviderQuotaStatus,
     TrainingCliReport,
 )
+from backend.pipeline.daily_sync import run_daily_sync
 from backend.pipeline.db_queries import count_league_rows
 from backend.pipeline.espn_ingestor import (
     ESPN_NBA_BASE_URL,
@@ -68,6 +73,7 @@ from backend.pipeline.exceptions import (
 )
 from backend.pipeline.model_store import load_persisted_model, model_artifact_path
 from backend.pipeline.nba_bulk import NbaLeagueGameLogIngestor
+from backend.pipeline.settlement_sync import auto_settle_league_signals
 from backend.pipeline.trainer import train_and_persist_league_model
 
 _LEAGUE_CHOICES: tuple[str, ...] = tuple(lid.value for lid in LeagueId)
@@ -221,6 +227,46 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--db", type=Path, default=None)
     p_status.add_argument("--models-dir", type=Path, default=None)
     p_status.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_settle = sub.add_parser(
+        "settle-signals",
+        help="Liquidar senales abiertas de Paper Trading contra partidos FINAL.",
+    )
+    p_settle.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_settle.add_argument("--as-of-utc", default=None)
+    p_settle.add_argument("--all-verdicts", action="store_true")
+    p_settle.add_argument("--dry-run", action="store_true")
+    p_settle.add_argument("--db", type=Path, default=None)
+    p_settle.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_close = sub.add_parser(
+        "capture-closing-odds",
+        help="Capturar cuotas de cierre (<= 1 HTTP/liga) y congelar CLV pre-tipoff.",
+    )
+    p_close.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_close.add_argument("--as-of-utc", default=None)
+    p_close.add_argument("--window-minutes", type=int, default=30)
+    p_close.add_argument("--all-verdicts", action="store_true")
+    p_close.add_argument("--from-cache-only", action="store_true")
+    p_close.add_argument("--force-refresh", action="store_true")
+    p_close.add_argument("--db", type=Path, default=None)
+    p_close.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_daily = sub.add_parser(
+        "daily-sync",
+        help="Rutina diaria: ingesta incremental, liquidacion, calendario y Go-Live Gate.",
+    )
+    p_daily.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_daily.add_argument("--season", required=True)
+    p_daily.add_argument("--provider", choices=_HISTORY_PROVIDER_CHOICES, default="auto")
+    p_daily.add_argument("--history-days", type=int, default=3)
+    p_daily.add_argument("--schedule-days", type=int, default=2)
+    p_daily.add_argument("--max-calls", type=int, default=40)
+    p_daily.add_argument("--all-verdicts", action="store_true")
+    p_daily.add_argument("--from-cache-only", action="store_true")
+    p_daily.add_argument("--capture-closing", action="store_true")
+    p_daily.add_argument("--db", type=Path, default=None)
+    p_daily.add_argument("--json", dest="json_sub", action="store_true")
     return parser
 
 
@@ -368,6 +414,59 @@ def _format_ablation_text(report: AblationReport) -> str:
             f"{str(var.beats_baseline):<5}| {var.beats_v1}"
         )
     lines.append(f"Promocion: {report.promotion.reason}")
+    return "\n".join(lines)
+
+
+def _format_settle_text(report: AutoSettleReport) -> str:
+    mode = "DRY-RUN" if report.dry_run else "LIVE"
+    lines = [
+        f"[SETTLE {report.league_id.value} {mode}] "
+        f"abiertas={report.open_inspected} liquidadas={report.settled_count} "
+        f"simularia={report.would_settle_count} ya_liquidadas={report.already_settled} "
+        f"no_final={report.skipped_not_final} "
+        f"canc_posp={report.skipped_cancelled_or_postponed} "
+        f"sin_partido={report.skipped_missing_game} "
+        f"invalidas={report.skipped_invalid_or_causal} "
+        f"clv={report.clv_captured_count}"
+    ]
+    for warn in report.warnings:
+        lines.append(f"  WARN: {warn}")
+    return "\n".join(lines)
+
+
+def _format_closing_text(report: ClosingOddsCaptureReport) -> str:
+    lines = [
+        f"[CLOSING {report.league_id.value}] "
+        f"ventana={report.window_minutes}m juegos={report.games_in_window} "
+        f"http={report.http_calls_made} snapshots={report.snapshots_saved} "
+        f"congeladas={report.lines_frozen_count} hard_cap={report.hard_cap_blocked}"
+    ]
+    for warn in report.warnings:
+        lines.append(f"  WARN: {warn}")
+    return "\n".join(lines)
+
+
+def _format_daily_sync_text(report: DailySyncReport) -> str:
+    gl = report.go_live_progress
+    clv_str = "n/a" if gl.mean_clv_pct is None else f"{gl.mean_clv_pct:+.3f}%"
+    mod_ll = "n/a" if gl.model_log_loss is None else f"{gl.model_log_loss:.5f}"
+    mkt_ll = "n/a" if gl.market_log_loss is None else f"{gl.market_log_loss:.5f}"
+    yld_str = "n/a" if gl.yield_pct is None else f"{gl.yield_pct:+.2f}%"
+    lines = [
+        f"[DAILY-SYNC {report.league_id.value} {report.season}] "
+        f"parcial={report.partial} hard_cap={report.hard_cap_blocked}",
+        f"  Liquidadas: {report.settlement_report.settled_count} "
+        f"(abiertas inspeccionadas: {report.settlement_report.open_inspected})",
+        f"  Go-Live Gate: {gl.readiness_status.value} "
+        f"({gl.settled_approved_signals}/{gl.min_signals_required} aprobadas, "
+        f"abiertas={gl.open_approved_signals})",
+        f"  CLV={clv_str} (n={gl.clv_sample_size}) | Log-Loss modelo={mod_ll} vs mercado={mkt_ll} | "
+        f"Yield={yld_str} | Drawdown={gl.current_drawdown_fraction * 100.0:.2f}%",
+    ]
+    if gl.blocking_reasons:
+        lines.append(f"  Bloqueos: {', '.join(gl.blocking_reasons)}")
+    for warn in report.warnings:
+        lines.append(f"  WARN: {warn}")
     return "\n".join(lines)
 
 
@@ -754,6 +853,81 @@ def main(
                 redactor=redactor,
             )
             return 2 if (sched_report.partial or sched_report.hard_cap_blocked) else 0
+
+        if command == "settle-signals":
+            settle_as_of = (
+                validate_as_of_utc(clock_fn())
+                if args.as_of_utc is None
+                else parse_utc_iso(str(args.as_of_utc))
+            )
+            settle_report = auto_settle_league_signals(
+                db_path=env.sqlite_db_path,
+                league_id=league_config.league_id,
+                as_of_utc=settle_as_of,
+                include_all_verdicts=bool(args.all_verdicts),
+                dry_run=bool(args.dry_run),
+                redactor=redactor,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=settle_report.model_dump_json(indent=2),
+                text_payload=_format_settle_text(settle_report),
+                redactor=redactor,
+            )
+            return 0
+
+        if command == "capture-closing-odds":
+            close_as_of = (
+                validate_as_of_utc(clock_fn())
+                if args.as_of_utc is None
+                else parse_utc_iso(str(args.as_of_utc))
+            )
+            close_report = capture_closing_odds_for_league(
+                env_settings=env,
+                league_config=league_config,
+                as_of_utc=close_as_of,
+                window_minutes=int(args.window_minutes),
+                include_all_verdicts=bool(args.all_verdicts),
+                from_cache_only=bool(args.from_cache_only),
+                force_refresh=bool(args.force_refresh),
+                transport=transport,
+                clock_fn=clock_fn,
+                redactor=redactor,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=close_report.model_dump_json(indent=2),
+                text_payload=_format_closing_text(close_report),
+                redactor=redactor,
+            )
+            return 2 if close_report.hard_cap_blocked else 0
+
+        if command == "daily-sync":
+            daily_report = run_daily_sync(
+                env_settings=env,
+                league_config=league_config,
+                season=str(args.season),
+                history_days=int(args.history_days),
+                schedule_days=int(args.schedule_days),
+                max_calls=int(args.max_calls),
+                include_all_verdicts=bool(args.all_verdicts),
+                from_cache_only=bool(args.from_cache_only),
+                capture_closing=bool(args.capture_closing),
+                provider=str(args.provider),
+                transport=transport,
+                clock_fn=clock_fn,
+                redactor=redactor,
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=daily_report.model_dump_json(indent=2),
+                text_payload=_format_daily_sync_text(daily_report),
+                redactor=redactor,
+            )
+            return 2 if (daily_report.partial or daily_report.hard_cap_blocked) else 0
 
         if command == "ablate-model":
             eval_as_of = (

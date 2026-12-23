@@ -388,6 +388,17 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert client.get("/api/v1/leagues/nba/games?as_of_utc=2027-07-17T16:00:00").status_code == 422
     assert client.get("/api/v1/leagues/nba/games?as_of_utc=not-a-date").status_code == 422
 
+    # Spec 12 T07: GET /leagues/{id}/line-movements validation errors and zero outbound network
+    assert client.get("/api/v1/leagues/unknown/line-movements").status_code == 404
+    assert client.get("/api/v1/leagues/nba/line-movements?as_of_utc=2027-07-17T16:00:00").status_code == 422
+    assert client.get("/api/v1/leagues/nba/line-movements?as_of_utc=not-a-date").status_code == 422
+    r_lm_mock = client.get(
+        f"/api/v1/leagues/nba/line-movements?as_of_utc={format_utc_iso(MOCK_CLOCK_UTC)}"
+    )
+    assert r_lm_mock.status_code == 200
+    assert r_lm_mock.json()["league_id"] == "nba"
+    assert isinstance(r_lm_mock.json()["movements"], list)
+
     # MOCK_MODE=false without API keys fails closed
     with pytest.raises(SecretConfigurationError):
         build_runtime_container(
@@ -424,6 +435,11 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_live_inj.json()["degraded"] is True
     assert r_live_inj.json()["source"] == "unavailable"
     assert r_live_inj.json()["teams"] == {}
+
+    r_live_lm = live_client.get("/api/v1/leagues/nba/line-movements")
+    assert r_live_lm.status_code == 200
+    assert r_live_lm.json()["movements"] == []
+    assert r_live_lm.json()["warnings"] == []
 
     r_slate_live = live_client.post(
         "/api/v1/leagues/nba/analyze/slate",

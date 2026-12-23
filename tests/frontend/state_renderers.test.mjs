@@ -317,6 +317,57 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     assert.equal(history.includes('data-action="prefill-settle" data-signal-id="1"'), true);
     assert.equal(history.includes('data-action="prefill-settle" data-signal-id="2"'), false);
 
+    const historyWithMoves = renderSignalsHistory(
+      {
+        as_of_utc: "2027-07-17T16:00:00.000000Z",
+        signals: [openSig, settledSig],
+      },
+      {
+        lineMovementsBySignalId: {
+          1: {
+            signal_id: 1,
+            line_taken: -4.5,
+            closing_line: -6.0,
+            line_move_favorable_pts: 1.5,
+            direction: "favorable",
+            clv_pct: null,
+          },
+          2: {
+            signal_id: 2,
+            line_taken: -4.5,
+            closing_line: -3.0,
+            line_move_favorable_pts: -1.5,
+            direction: "unfavorable",
+            clv_pct: -2.5,
+          },
+        },
+      }
+    );
+    assert.equal(historyWithMoves.includes("lm-badge-fav"), true);
+    assert.equal(historyWithMoves.includes("lm-badge-unfav"), true);
+    assert.equal(historyWithMoves.includes("-4.5 -&gt; -6.0 (+1.50 pts)"), true);
+    assert.equal(historyWithMoves.includes("-4.5 -&gt; -3.0 (-1.50 pts)"), true);
+    assert.equal(historyWithMoves.includes("-2.50%"), true);
+    assert.equal(historyWithMoves.includes("<input"), false);
+    assert.equal(historyWithMoves.includes("<script>"), false);
+
+    const historyFlat = renderSignalsHistory(
+      { as_of_utc: "2027-07-17T16:00:00.000000Z", signals: [openSig] },
+      {
+        lineMovementsBySignalId: {
+          1: {
+            signal_id: 1,
+            line_taken: -4.5,
+            closing_line: -4.5,
+            line_move_favorable_pts: 0,
+            direction: "flat",
+            clv_pct: null,
+          },
+        },
+      }
+    );
+    assert.equal(historyFlat.includes("lm-badge-flat"), true);
+
     assert.equal(renderImmutableSnapshot(null).includes("Selecciona"), true);
     const snap = renderImmutableSnapshot(settledSig);
     assert.equal(snap.includes("Snapshot inmutable #2 — Solo lectura"), true);
@@ -513,12 +564,22 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
         teams: { LAL: { team_id: "LAL", team_name: "Lakers", entries: [] } },
       },
     });
+    state = reduceState(state, {
+      type: "SET_LINE_MOVEMENTS",
+      payload: {
+        movements: [
+          { signal_id: 11, direction: "favorable", line_taken: -4.5, closing_line: -6.0 },
+        ],
+      },
+    });
+    assert.equal(Object.hasOwn(state.lineMovementsBySignalId, "11"), true);
     const switched = reduceState(state, { type: "SELECT_LEAGUE", payload: "ncaab" });
     assert.equal(switched.scheduledGames.length, 0);
     assert.equal(Object.keys(switched.gamesById).length, 0);
     assert.equal(switched.selectedGameId, "");
     assert.equal(switched.injuriesReport, null);
     assert.equal(Object.keys(switched.injuriesByTeamId).length, 0);
+    assert.equal(Object.keys(switched.lineMovementsBySignalId).length, 0);
     assert.equal(switched.practiceBankroll, 500);
     assert.equal(switched.practiceCurrency, "€");
     assert.equal(switched.viewMode, "simple");

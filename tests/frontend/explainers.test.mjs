@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   calculatePracticeStakeAmount,
   extractTechnicalDetails,
+  formatLineMovementSummary,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
   renderSimpleSignalCards,
@@ -510,5 +511,85 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     assert.equal(html.includes("<input"), false);
     assert.equal(html.includes("<textarea"), false);
     assert.equal(html.includes("<select"), false);
+  });
+
+  it("Spec 12 T07: formats line movement summaries and renders inside <details> with XSS safety", () => {
+    assert.equal(formatLineMovementSummary(null).available, false);
+    assert.equal(formatLineMovementSummary({ direction: "unavailable" }).available, false);
+    const fav = formatLineMovementSummary({
+      market: "spread",
+      line_taken: -4.5,
+      closing_line: -6.0,
+      line_move_favorable_pts: 1.5,
+      direction: "favorable",
+      clv_pct: null,
+    });
+    assert.equal(fav.available, true);
+    assert.equal(fav.badgeClass, "lm-badge-fav");
+    assert.equal(fav.text, "-4.5 -> -6.0 (+1.50 pts)");
+    assert.equal(fav.clvText, "");
+
+    const unfav = formatLineMovementSummary({
+      market: "total",
+      line_taken: 220.5,
+      closing_line: 218.5,
+      line_move_favorable_pts: -2.0,
+      direction: "unfavorable",
+      clv_pct: -1.75,
+    });
+    assert.equal(unfav.badgeClass, "lm-badge-unfav");
+    assert.equal(unfav.clvText, "CLV -1.75%");
+
+    const flat = formatLineMovementSummary({
+      market: "spread",
+      line_taken: 3.5,
+      closing_line: 3.5,
+      line_move_favorable_pts: 0,
+      direction: "flat",
+      clv_pct: 2.1,
+    });
+    assert.equal(flat.badgeClass, "lm-badge-flat");
+    assert.equal(flat.text, "+3.5 -> +3.5 (0.00 pts)");
+    assert.equal(flat.clvText, "CLV +2.10%");
+
+    const cardHtml = renderSimpleSignalCards(
+      {
+        signals: [
+          {
+            signal_id: 42,
+            game_id: "g-lm",
+            market: "spread",
+            selection: "home",
+            line: -4.5,
+            verdict: "APROBAR",
+            bookmaker_key: "pinnacle",
+            decimal_odds: 1.95,
+            breakers: [],
+          },
+        ],
+      },
+      {
+        lineMovementsBySignalId: {
+          42: {
+            signal_id: 42,
+            market: "spread",
+            line_taken: -4.5,
+            closing_line: -6.0,
+            line_move_favorable_pts: 1.5,
+            direction: "favorable",
+            clv_pct: 3.1,
+            closing_reference_bookmaker: XSS,
+          },
+        },
+      }
+    );
+    assert.equal(cardHtml.includes("Movimiento de linea (cierre)"), true);
+    assert.equal(cardHtml.includes("lm-badge-fav"), true);
+    assert.equal(cardHtml.includes("-4.5 -&gt; -6.0 (+1.50 pts)"), true);
+    assert.equal(cardHtml.includes("CLV +3.10%"), true);
+    assert.equal(cardHtml.includes("<script>"), false);
+    assert.equal(cardHtml.includes("<input"), false);
+    assert.equal(cardHtml.includes("<textarea"), false);
+    assert.equal(cardHtml.includes("<select"), false);
   });
 });

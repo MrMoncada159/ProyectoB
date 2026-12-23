@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from backend.adapters.env_settings import ExternalProvider
 from backend.adapters.stats_contracts import AdapterWarning, UtcDatetime
-from backend.core_math import STRICT
+from backend.core_math import STRICT, MarketType, Selection
 from backend.leagues import LeagueId
 from backend.modeling import (
     FittedProjectionModel,
@@ -18,6 +18,7 @@ from backend.modeling import (
     WalkForwardConfig,
     WalkForwardReport,
 )
+from backend.services.contracts import LeagueReadinessStatus, SettlementOutcome
 
 
 def compute_canonical_payload_sha256(payload_dict: Mapping[str, object]) -> str:
@@ -370,19 +371,165 @@ class AblationReport(BaseModel):
     promotion: PromotionDecision
 
 
+class SignalSettlementItem(BaseModel):
+    """Per-signal outcome produced by idempotent auto-settlement."""
+
+    model_config = STRICT
+
+    signal_id: int = Field(ge=1)
+    game_id: str = Field(min_length=1, max_length=128)
+    market: MarketType
+    selection: Selection
+    line: float
+    action: Literal["settled", "would_settle", "already_settled", "skipped"]
+    reason: str = Field(min_length=1, max_length=256)
+    outcome: SettlementOutcome | None = None
+    pnl_units: float | None = None
+    clv_pct: float | None = None
+
+
+class AutoSettleReport(BaseModel):
+    """Summary report for one settle-signals execution on a single league."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    dry_run: bool
+    include_all_verdicts: bool
+    open_inspected: int = Field(ge=0)
+    settled_count: int = Field(ge=0)
+    would_settle_count: int = Field(ge=0)
+    already_settled: int = Field(ge=0)
+    skipped_not_final: int = Field(ge=0)
+    skipped_cancelled_or_postponed: int = Field(ge=0)
+    skipped_missing_game: int = Field(ge=0)
+    skipped_invalid_or_causal: int = Field(ge=0)
+    clv_captured_count: int = Field(ge=0)
+    items: tuple[SignalSettlementItem, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+class LineMovementDirection(StrEnum):
+    """Direction of line movement from the bettor perspective."""
+
+    FAVORABLE = "favorable"
+    UNFAVORABLE = "unfavorable"
+    FLAT = "flat"
+    UNAVAILABLE = "unavailable"
+
+
+class SignalLineMovement(BaseModel):
+    """Read-only comparison between taken line and pre-tipoff closing line."""
+
+    model_config = STRICT
+
+    signal_id: int = Field(ge=1)
+    game_id: str = Field(min_length=1, max_length=128)
+    market: MarketType
+    selection: Selection
+    is_alternate: bool
+    line_taken: float
+    closing_line: float | None = None
+    line_move_favorable_pts: float | None = None
+    direction: LineMovementDirection
+    decimal_odds_taken: float = Field(gt=1.0)
+    closing_fair_odds: float | None = Field(default=None, gt=1.0)
+    clv_pct: float | None = None
+    closing_reference_bookmaker: str | None = Field(default=None, max_length=64)
+    closing_fetched_at_utc: UtcDatetime | None = None
+
+
+class LeagueLineMovementsResponse(BaseModel):
+    """API response payload for GET /api/v1/leagues/{league_id}/line-movements."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    movements: tuple[SignalLineMovement, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+class ClosingOddsCaptureReport(BaseModel):
+    """Summary report for one capture-closing-odds execution on a single league."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    window_minutes: int = Field(ge=5, le=120)
+    from_cache_only: bool
+    games_in_window: int = Field(ge=0)
+    http_calls_made: int = Field(ge=0, le=1)
+    snapshots_saved: int = Field(ge=0)
+    lines_frozen_count: int = Field(ge=0)
+    hard_cap_blocked: bool = False
+    movements: tuple[SignalLineMovement, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+class GoLiveProgressSummary(BaseModel):
+    """Compact progress snapshot toward the constitutional 200-signal Go-Live Gate."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    readiness_status: LeagueReadinessStatus
+    settled_approved_signals: int = Field(ge=0)
+    min_signals_required: int = Field(ge=1)
+    open_approved_signals: int = Field(ge=0)
+    mean_clv_pct: float | None = None
+    clv_sample_size: int = Field(ge=0)
+    model_log_loss: float | None = Field(default=None, ge=0.0)
+    market_log_loss: float | None = Field(default=None, ge=0.0)
+    yield_pct: float | None = None
+    current_drawdown_fraction: float = Field(ge=0.0, le=1.0)
+    calibration_reviewed: bool
+    blocking_reasons: tuple[str, ...] = ()
+
+
+class DailySyncReport(BaseModel):
+    """Summary report for one unified daily-sync execution."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    season: str = Field(min_length=4, max_length=32)
+    as_of_utc: UtcDatetime
+    from_cache_only: bool
+    history_report: IngestionBatchReport | None = None
+    settlement_report: AutoSettleReport
+    schedule_report: IngestionBatchReport | None = None
+    closing_report: ClosingOddsCaptureReport | None = None
+    go_live_progress: GoLiveProgressSummary
+    partial: bool = False
+    hard_cap_blocked: bool = False
+    warnings: tuple[str, ...] = ()
+
+
 __all__ = [
     "AblationReport",
     "AblationVariantResult",
+    "AutoSettleReport",
     "CanonicalTeamEntry",
+    "ClosingOddsCaptureReport",
+    "DailySyncReport",
+    "GoLiveProgressSummary",
     "IngestionBatchReport",
     "InjuryStatus",
     "LeagueInjuriesSnapshot",
+    "LeagueLineMovementsResponse",
     "LeaguePipelineStatus",
+    "LineMovementDirection",
     "PersistedModelArtifact",
     "PipelineStatusReport",
     "PlayerInjuryRecord",
     "PromotionDecision",
     "ProviderQuotaStatus",
+    "SignalLineMovement",
+    "SignalSettlementItem",
     "TeamInjuryReport",
     "TrainingCliReport",
     "compute_canonical_payload_sha256",

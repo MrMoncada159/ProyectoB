@@ -1,8 +1,11 @@
 """Read-only SQLite queries over games and team_box_scores without modifying Spec 03."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 import sqlite3
+
+from pydantic import ValidationError
 
 from backend.adapters.clock import format_utc_iso, parse_utc_iso, validate_as_of_utc
 from backend.adapters.exceptions import AdapterValidationError, LeagueIsolationError
@@ -266,8 +269,64 @@ def count_league_rows(
     }
 
 
+def get_games_by_ids(
+    *,
+    db_path: Path,
+    league_id: LeagueId,
+    game_ids: Sequence[str],
+) -> dict[str, GameRecord]:
+    """Return games keyed by game_id strictly isolated to league_id."""
+    if not game_ids or not db_path.is_file():
+        return {}
+    unique_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_id in game_ids:
+        cleaned = raw_id.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            unique_ids.append(cleaned)
+    if not unique_ids:
+        return {}
+
+    results: dict[str, GameRecord] = {}
+    chunk_size = 500
+    with connect_sqlite(db_path) as conn:
+        if not _table_exists(conn, "games"):
+            return {}
+        for start in range(0, len(unique_ids), chunk_size):
+            chunk = unique_ids[start : start + chunk_size]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT
+                    league_id, game_id, season, tipoff_utc, status,
+                    home_team_id, home_team_name, away_team_id, away_team_name,
+                    is_neutral_site, home_score, away_score, overtime_periods,
+                    updated_at_utc
+                FROM games
+                WHERE league_id = ?
+                  AND game_id IN ({placeholders})
+                ORDER BY tipoff_utc ASC, game_id ASC
+                """,
+                (league_id.value, *chunk),
+            ).fetchall()
+            for row in rows:
+                try:
+                    game = _row_to_game(row)
+                except ValidationError:
+                    continue
+                if game.league_id is not league_id:
+                    raise LeagueIsolationError(
+                        f"Cross-league game {game.game_id!r}: "
+                        f"{game.league_id.value!r} != {league_id.value!r}"
+                    )
+                results[game.game_id] = game
+    return results
+
+
 __all__ = [
     "count_league_rows",
+    "get_games_by_ids",
     "list_completed_game_ids_with_box_scores",
     "list_final_games_missing_box_scores",
     "list_games_for_season",

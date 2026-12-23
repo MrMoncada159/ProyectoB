@@ -29,6 +29,7 @@
 | 09 | `09-intuitive-ui.md` | [x] Completada | 01–08b | ≥ 80 % UI / ≥ 85 % (`backend/web/`) |
 | 10 | `10-espn-injuries.md` | [x] Completada | 01–09 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 11 | `11-model-v2-features.md` | [x] Completada | 01, 02, 03, 03b, 08, 08b | ≥ 90 % (`backend/modeling/` y `backend/pipeline/`) |
+| 12 | `12-auto-settle-clv.md` | [x] Completada | 01–11 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 
 ---
 
@@ -190,6 +191,17 @@
   - Violación de antisimetría en Spread o simetría en Total en sede neutral (`> 1e-9`).
   - Promoción a `data/models/{league_id}.json` de un candidato `v2` sin cumplir `beats_baseline and beats_v1`.
   - Modificación no autorizada de Specs `01–07`, `09` o `10`, cobertura por debajo de umbral o fallo en `mypy --strict` / escáner AST anti-`KFold`.
+
+## 12 — Auto-liquidación, Cuotas de Cierre (CLV) y Rutina Diaria (`specs/12-auto-settle-clv.md`)
+- **Estado:** [x] Completada (2026-12-23 — Node v26 `30/30` [`99.30 %` líneas / `86.77 %` ramas / `99.17 %` funcs], `pytest` `211 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %`, `odds 98 %`, `gemini 99 %`, `services 94 %`, `api 95 %`, `web 90 %`, `pipeline 93 %`, `mypy --strict` `0` issues en `79` archivos)
+- **Objetivo exacto:** cerrar el ciclo diario de Paper Trading sin tocar Specs `01–06` ni migrar SQLite: auto-liquidación idempotente (`settle-signals`, solo `APROBAR` por defecto, `--all-verdicts`, `--dry-run`, paginación `> 200`), captura de cuotas de cierre (`capture-closing-odds`, máx. `1` llamada HTTP/liga en ventana pre-tipoff, congelación post-tipoff `0` HTTP, movimiento de línea exacto `line_taken -> closing_line` sin `CLV%` sintético), rutina unificada `daily-sync` (`ingest-history` → `settle-signals` → `ingest-schedule` → Go-Live Gate, `--capture-closing` desactivado por defecto) y exposición read-only `GET /api/v1/leagues/{league_id}/line-movements` + visualización en `frontend/` (`Q5 = Opción A`, manteniendo `len(py_files) == 3` y `len(fe_files) == 10`).
+- **Dependencias:** 01–11.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, ≥ 85 % en `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 12):**
+  - Modificación de snapshots inmutables, salto de triggers SQLite o falta de idempotencia en `settle-signals`.
+  - Más de `1` llamada HTTP a `The Odds API` por liga en `capture-closing-odds`, red abierta en `MOCK_MODE=true`, uso de cuotas post-tipoff como cierre o fabricación de `CLV%` sintético.
+  - Cambios no autorizados en Specs `01–06`, `len(py_files) != 3` en `backend/web/` o `len(fe_files) != 10` en `frontend/`.
+  - Cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 

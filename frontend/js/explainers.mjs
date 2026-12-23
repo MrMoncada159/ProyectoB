@@ -784,6 +784,18 @@ function renderSingleSimpleCard(signal, options) {
       ].join("")
     : "";
 
+  const movementRaw =
+    signal.signal_id !== null &&
+    signal.signal_id !== undefined &&
+    options?.lineMovementsBySignalId &&
+    typeof options.lineMovementsBySignalId === "object"
+      ? options.lineMovementsBySignalId[String(signal.signal_id)] ?? null
+      : null;
+  const movementSummary = formatLineMovementSummary(movementRaw, signal.market);
+  const movementRowHtml = movementSummary.available
+    ? `<dt>Movimiento de linea (cierre)<span class="help-line">Cambio entre la linea tomada y el cierre antes del inicio.</span></dt><dd><span class="lm-badge ${escapeHtml(movementSummary.badgeClass)}">${escapeHtml(movementSummary.text)}</span>${movementSummary.clvText ? ` · ${escapeHtml(movementSummary.clvText)}` : ""}</dd>`
+    : "";
+
   const sigIdAttr =
     signal.signal_id !== null && signal.signal_id !== undefined
       ? escapeHtml(signal.signal_id)
@@ -817,6 +829,7 @@ function renderSingleSimpleCard(signal, options) {
     `<dt>EV%<span class="help-line">Ventaja esperada promedio por cada 100 unidades jugadas.</span></dt><dd>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</dd>`,
     `<dt>Kelly rec. vs efectivo<span class="help-line">Porcentaje calculado (0.25x) frente al aplicado tras frenos.</span></dt><dd>${escapeHtml(formatRawPercent(signal.recommended_stake_pct, 2))} vs ${escapeHtml(formatRawPercent(signal.stake_pct, 2))}</dd>`,
     `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(signal.bookmaker_key)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
+    movementRowHtml,
     `</dl>`,
     `<h5>Contexto estadistico del snapshot</h5>`,
     featuresBlock,
@@ -851,6 +864,64 @@ function collectSignals(analysis) {
     );
   }
   return [];
+}
+
+/**
+ * Format causal line movement (linea_tomada -> linea_cierre (±pts)) for UI badges.
+ * Returns { available: false, ... } when no pre-tipoff closing snapshot exists.
+ */
+export function formatLineMovementSummary(movement, market = undefined) {
+  if (
+    !movement ||
+    typeof movement !== "object" ||
+    movement.direction === "unavailable" ||
+    typeof movement.closing_line !== "number" ||
+    !Number.isFinite(movement.closing_line) ||
+    typeof movement.line_taken !== "number" ||
+    !Number.isFinite(movement.line_taken)
+  ) {
+    return Object.freeze({
+      available: false,
+      direction: "unavailable",
+      badgeClass: "lm-badge-flat",
+      text: "Sin cuota de cierre",
+      clvText: "",
+    });
+  }
+
+  const effectiveMarket = market ?? movement.market;
+  const takenLabel = formatLine(movement.line_taken, effectiveMarket);
+  const closingLabel = formatLine(movement.closing_line, effectiveMarket);
+  const delta =
+    typeof movement.line_move_favorable_pts === "number" &&
+    Number.isFinite(movement.line_move_favorable_pts)
+      ? movement.line_move_favorable_pts
+      : 0;
+  const deltaSign = delta > 0 ? "+" : "";
+  const deltaText = `${deltaSign}${formatNumber(delta, 2)} pts`;
+  const direction =
+    movement.direction === "favorable"
+      ? "favorable"
+      : movement.direction === "unfavorable"
+        ? "unfavorable"
+        : "flat";
+  const badgeClass =
+    direction === "favorable"
+      ? "lm-badge-fav"
+      : direction === "unfavorable"
+        ? "lm-badge-unfav"
+        : "lm-badge-flat";
+  const clvText =
+    typeof movement.clv_pct === "number" && Number.isFinite(movement.clv_pct)
+      ? `CLV ${formatSignedPercent(movement.clv_pct, 2)}`
+      : "";
+  return Object.freeze({
+    available: true,
+    direction,
+    badgeClass,
+    text: `${takenLabel} -> ${closingLabel} (${deltaText})`,
+    clvText,
+  });
 }
 
 /**

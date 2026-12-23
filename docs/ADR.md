@@ -544,3 +544,41 @@ En el entrenamiento real `v1` sobre los `419` partidos `FINAL` de NBA `2026-2027
 
 #### Verificación
 Casos `E01–E14` y `T01–T08` de `specs/11-model-v2-features.md`, cobertura `>= 90 %` líneas y ramas en `backend/modeling/` y `backend/pipeline/`, regresión intacta de los otros 8 paquetes backend y Node v26 (`>= 80 %`), `mypy --strict` sobre los 10 paquetes y escáner AST anti-`KFold` en verde.
+
+---
+
+## ADR-0015 — Auto-liquidación idempotente, captura pre-tipoff de cuotas de cierre (CLV), rutina `daily-sync` y exposición read-only de movimiento de línea
+
+- **Estado:** Aceptada (2026-12-23, junto con APROBADA SPEC 12)
+- **Fecha:** 2026-12-23
+- **Spec relacionada:** `specs/12-auto-settle-clv.md`
+
+#### Contexto
+Con el pipeline en vivo y el modelo `v2` (`nba-ridge-logsigma-v2-9896696c35ef`) ya activos en `MOCK_MODE=false`, avanzar hacia las `200` señales aprobadas liquidadas del **Go-Live Gate** exige eliminar la liquidación manual partido por partido y capturar cuotas de cierre reales pre-tipoff sin exceder el Hard Cap diario de `The Odds API` (`DAILY_ODDS_API_LIMIT=15`). Las primitivas de inmutabilidad (`PaperTradingRepository.settle_signal` con triggers SQLite), liquidación de 5 estados (`settle_signal_outcome`), métricas (`build_metrics_report`), emparejamiento determinista (`match_odds_events_to_games`) y congelación de línea (`capture_closing_line`, `CLOSING_WINDOW = 30 min`) ya existen en Specs `04` y `06`, pero faltaba su orquestación diaria por CLI y la exposición de movimiento de línea en la UI.
+
+#### Decisión
+1. **Solo `APROBAR` por defecto en `settle-signals` (`Q1`):** `backend/pipeline/settlement_sync.py` pagina completamente sobre `SignalStatus.OPEN` filtrando `verdict = SignalVerdict.APROBAR` (las únicas que alimentan equity, drawdown y Go-Live Gate), dejando `--all-verdicts` como flag explícito.
+2. **Guardia estricta de estados y tiempo (`Q2`):** únicamente se liquidan partidos `FINAL` con marcador válido sin empate y `as_of_utc >= game.tipoff_utc`; `SCHEDULED`, `POSTPONED` y `CANCELLED` se omiten limpiamente con conteos y advertencias visibles. Re-ejecuciones son 100 % idempotentes (`SignalAlreadySettledError` contabilizado como `already_settled`).
+3. **Cero `CLV%` sintético ante cambio de línea (`Q3`):** `backend/pipeline/closing_odds.py` reutiliza la convención `_internal_c` de Spec 06 para reportar `line_taken -> closing_line`, `line_move_favorable_pts` y `direction` (`favorable | unfavorable | flat | unavailable`) para las 4 selecciones, manteniendo **`clv_pct = None`** si no existe snapshot exacto de cierre en `line_taken`.
+4. **Resiliencia de `daily-sync` y protección de cuota (`Q4`):** `backend/pipeline/daily_sync.py` ejecuta `(a) ingest-history` → `(b) settle-signals` → `(c) ingest-schedule` → `(d) Go-Live Gate` (`paper_repo.build_metrics_report`). Aunque `ingest-history` quede parcial por Hard Cap o fallo upstream (`exit code 2`), la liquidación offline y el resumen Go-Live se ejecutan igual. `capture-closing-odds` queda **desactivado por defecto** dentro de `daily-sync` (activable solo con `--capture-closing`) para cuidar el tope diario de `15` llamadas.
+5. **Exposición read-only en API y UI (`Q5` Opción A):** se agrega `GET /api/v1/leagues/{league_id}/line-movements` en `backend/web/app.py` (`len(py_files) == 3`, `0` llamadas externas) delegando en `compute_league_line_movements(...)`, y se muestra `linea_tomada -> linea_cierre (±pts)` + `CLV%` en Panel Avanzado y `<details>` *"Más información / ¿Por qué?"* manteniendo `len(fe_files) == 10`.
+6. **Aislamiento total (`Q6`):** toda la nueva lógica vive en `backend/pipeline/` (+ `backend/web/app.py` y `frontend/` por `Q5`), con **cero cambios** en Specs `01–06`, cero migraciones SQLite y cero dependencias nuevas.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Liquidar todos los veredictos por defecto | Cierra toda la tabla | Mezcla señales descartadas/manuales en el flujo operativo diario | `--all-verdicts` cubre ese caso explícito (`Q1`) |
+| Interpolar `closing_fair_odds` cuando cambia la línea | Más valores de `CLV%` | Introduce supuestos de distribución no observados en mercado | Viola rigor anti-engaño (`Q3`) |
+| Invocar `The Odds API` siempre en `daily-sync` | Todo en un solo paso | Gasta cuota fuera de la ventana pre-tipoff de `30 min` | `--capture-closing` protege el tope de `15/día` (`Q4`) |
+| Abortar `daily-sync` ante fallo de ingesta | Falla rápido | Deja partidos ya presentes en SQLite sin liquidar | Ejecutar pasos offline garantiza avance (`Q4`) |
+| Dejar Spec 12 solo CLI (`Q5` Opción B) | Cero cambios en `web`/`frontend` | Obliga a abrir terminal para revisar movimiento de línea | Opción A aporta visibilidad con `0` archivos extra (`Q5`) |
+
+#### Consecuencias
+- **Positivas:** cierre diario en 1 comando (`daily-sync`), avance auditado hacia `200` señales, `0` `CLV%` fabricados, protección estricta del presupuesto de `The Odds API`, visibilidad directa del movimiento de línea en UI y cero regresiones sobre Specs `01–06`.
+- **Negativas / costes:** `capture-closing-odds` sigue requiriendo ejecución dentro de la ventana de `30 min` previa al tipoff (programable externamente por el usuario; sin cron embebido en `uvicorn`).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E16` y `T01–T07` de `specs/12-auto-settle-clv.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.

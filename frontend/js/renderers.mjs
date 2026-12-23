@@ -319,8 +319,9 @@ export function renderManualGeminiResult(auditResponse) {
 
 /**
  * Vista 4a: Append-only Paper Trading history table (zero edit/remove controls).
+ * Optional options.lineMovementsBySignalId enriches CLV% with linea_tomada -> linea_cierre.
  */
-export function renderSignalsHistory(signalsResponse) {
+export function renderSignalsHistory(signalsResponse, options = {}) {
   const signals =
     signalsResponse && Array.isArray(signalsResponse.signals)
       ? signalsResponse.signals
@@ -328,12 +329,51 @@ export function renderSignalsHistory(signalsResponse) {
   if (signals.length === 0) {
     return `<p class="muted">No hay senales registradas para los filtros actuales.</p>`;
   }
+  const movementsById =
+    options &&
+    typeof options === "object" &&
+    options.lineMovementsBySignalId &&
+    typeof options.lineMovementsBySignalId === "object"
+      ? options.lineMovementsBySignalId
+      : {};
   const rows = signals
     .map((s) => {
       const settled = s.settled_at_utc !== null && s.settled_at_utc !== undefined;
       const settleBtn = settled
         ? `<span class="muted">Liquidada</span>`
         : `<button type="button" class="btn-sm btn-secondary" data-action="prefill-settle" data-signal-id="${escapeHtml(s.signal_id)}" data-tipoff="${escapeHtml(s.tipoff_utc)}">Liquidar</button>`;
+      const mv = movementsById[String(s.signal_id)] ?? null;
+      const effectiveClv =
+        typeof s.clv_pct === "number" && Number.isFinite(s.clv_pct)
+          ? s.clv_pct
+          : mv && typeof mv.clv_pct === "number" && Number.isFinite(mv.clv_pct)
+            ? mv.clv_pct
+            : null;
+      let moveHtml = "";
+      if (
+        mv &&
+        typeof mv === "object" &&
+        mv.direction !== "unavailable" &&
+        typeof mv.closing_line === "number" &&
+        Number.isFinite(mv.closing_line) &&
+        typeof mv.line_taken === "number" &&
+        Number.isFinite(mv.line_taken)
+      ) {
+        const delta =
+          typeof mv.line_move_favorable_pts === "number" &&
+          Number.isFinite(mv.line_move_favorable_pts)
+            ? mv.line_move_favorable_pts
+            : 0;
+        const deltaSign = delta > 0 ? "+" : "";
+        const badgeClass =
+          mv.direction === "favorable"
+            ? "lm-badge-fav"
+            : mv.direction === "unfavorable"
+              ? "lm-badge-unfav"
+              : "lm-badge-flat";
+        const moveText = `${formatLine(mv.line_taken, s.market)} -> ${formatLine(mv.closing_line, s.market)} (${deltaSign}${formatNumber(delta, 2)} pts)`;
+        moveHtml = `<div class="lm-line"><span class="lm-badge ${badgeClass}">${escapeHtml(moveText)}</span></div>`;
+      }
       return [
         `<tr>`,
         `<td>${escapeHtml(s.signal_id)}</td>`,
@@ -345,7 +385,7 @@ export function renderSignalsHistory(signalsResponse) {
         `<td>${renderVerdictBadge(s.verdict)}</td>`,
         `<td>${escapeHtml(formatOutcomeLabel(s.settlement_outcome))}</td>`,
         `<td>${escapeHtml(formatNumber(s.pnl_units, 3))}</td>`,
-        `<td>${escapeHtml(formatSignedPercent(s.clv_pct, 2))}</td>`,
+        `<td>${escapeHtml(formatSignedPercent(effectiveClv, 2))}${moveHtml}</td>`,
         `<td class="actions-cell"><button type="button" class="btn-sm" data-action="inspect-signal" data-signal-id="${escapeHtml(s.signal_id)}">Ver snapshot</button> ${settleBtn}</td>`,
         `</tr>`,
       ].join("");

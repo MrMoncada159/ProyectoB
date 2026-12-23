@@ -30,6 +30,7 @@ export function createInitialState() {
     selectedGameId: "",
     injuriesReport: null,
     injuriesByTeamId: Object.freeze({}),
+    lineMovementsBySignalId: Object.freeze({}),
     leagueStatus: null,
     lastAnalysis: null,
     lastManualAudit: null,
@@ -64,6 +65,17 @@ function buildInjuriesByTeamId(report) {
   for (const [teamId, teamReport] of Object.entries(report.teams)) {
     if (teamId && teamReport && typeof teamReport === "object") {
       map[teamId] = Object.freeze({ ...teamReport });
+    }
+  }
+  return Object.freeze(map);
+}
+
+function buildLineMovementsBySignalId(report) {
+  const items = report && Array.isArray(report.movements) ? report.movements : [];
+  const map = {};
+  for (const item of items) {
+    if (item && typeof item === "object" && item.signal_id !== null && item.signal_id !== undefined) {
+      map[String(item.signal_id)] = Object.freeze({ ...item });
     }
   }
   return Object.freeze(map);
@@ -260,6 +272,13 @@ export function reduceState(state, action) {
       });
     }
 
+    case "SET_LINE_MOVEMENTS": {
+      return Object.freeze({
+        ...state,
+        lineMovementsBySignalId: buildLineMovementsBySignalId(payload),
+      });
+    }
+
     case "SET_SYSTEM_STATUS": {
       const status = payload && typeof payload === "object" ? payload : null;
       const nextAsOf =
@@ -296,6 +315,7 @@ export function reduceState(state, action) {
         selectedGameId: "",
         injuriesReport: null,
         injuriesByTeamId: Object.freeze({}),
+        lineMovementsBySignalId: Object.freeze({}),
         leagueStatus: null,
         lastAnalysis: null,
         lastManualAudit: null,

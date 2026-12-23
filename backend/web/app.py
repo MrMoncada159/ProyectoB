@@ -16,7 +16,12 @@ from backend.api import AppContainer, create_app
 from backend.api.dependencies import require_league_config
 from backend.core_math import STRICT
 from backend.leagues import LeagueId
-from backend.pipeline import InjuryAwareSignalOrchestrator, LeagueInjuriesSnapshot
+from backend.pipeline import (
+    InjuryAwareSignalOrchestrator,
+    LeagueInjuriesSnapshot,
+    LeagueLineMovementsResponse,
+    compute_league_line_movements,
+)
 from backend.web.runtime import build_runtime_container
 
 DEFAULT_FRONTEND_DIR: Path = Path(__file__).resolve().parents[2] / "frontend"
@@ -150,6 +155,27 @@ def create_web_app(
             warnings=("injuries_provider_not_configured",),
         )
 
+    @app.get(
+        "/api/v1/leagues/{league_id}/line-movements",
+        response_model=LeagueLineMovementsResponse,
+    )
+    def get_league_line_movements_endpoint(
+        league_id: str,
+        as_of_utc: Annotated[str | None, Query()] = None,
+    ) -> LeagueLineMovementsResponse:
+        """Return strictly read-only causal line movements for one league (zero network)."""
+        cfg = require_league_config(active_container, league_id)
+        cutoff = (
+            validate_as_of_utc(active_container.clock_fn())
+            if as_of_utc is None
+            else parse_utc_iso(as_of_utc)
+        )
+        return compute_league_line_movements(
+            db_path=active_container.paper_repo.db_path,
+            league_id=cfg.league_id,
+            as_of_utc=cutoff,
+        )
+
     @app.middleware("http")
     async def _security_headers_middleware(
         request: Request,
@@ -178,6 +204,7 @@ __all__ = [
     "CSP_HEADER",
     "DEFAULT_FRONTEND_DIR",
     "LeagueInjuriesSnapshot",
+    "LeagueLineMovementsResponse",
     "ScheduledGameSummary",
     "ScheduledGamesResponse",
     "create_web_app",

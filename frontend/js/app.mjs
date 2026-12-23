@@ -191,6 +191,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         readinessStatus: safeGate.status,
         injuriesByTeamId: state.injuriesByTeamId,
         injuriesMeta: state.injuriesReport,
+        lineMovementsBySignalId: state.lineMovementsBySignalId,
       })
     );
     setHtml(doc, "league-board", renderLeagueBoardAndGate(state.leagueStatus));
@@ -200,7 +201,13 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       renderAnalysisPanel(state.lastAnalysis, { gamesById: state.gamesById })
     );
     setHtml(doc, "gemini-result", renderManualGeminiResult(state.lastManualAudit));
-    setHtml(doc, "signals-history", renderSignalsHistory(state.signalsResponse));
+    setHtml(
+      doc,
+      "signals-history",
+      renderSignalsHistory(state.signalsResponse, {
+        lineMovementsBySignalId: state.lineMovementsBySignalId,
+      })
+    );
     setHtml(doc, "snapshot-viewer", renderImmutableSnapshot(state.selectedSignal));
     setHtml(doc, "metrics-panel", renderMetricsAndCalibration(state.metrics));
 
@@ -263,7 +270,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       return;
     }
     const lid = state.activeLeagueId;
-    const [leagueStatus, signals, metrics, scheduledResp, injuriesResp] = await Promise.all([
+    const [leagueStatus, signals, metrics, scheduledResp, injuriesResp, movementsResp] = await Promise.all([
       client.getLeagueStatus(lid, asOf),
       client.listSignals(lid, currentHistoryFilters()),
       client.getMetrics(lid, asOf),
@@ -275,6 +282,11 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         is_stale: false,
         teams: {},
         warnings: ["No se pudo cargar el reporte de lesiones ESPN"],
+      })),
+      client.getLeagueLineMovements(lid, asOf).catch(() => ({
+        league_id: lid,
+        movements: [],
+        warnings: [],
       })),
     ]);
     if (state.activeLeagueId !== lid) {
@@ -288,6 +300,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       payload: scheduledResp && Array.isArray(scheduledResp.games) ? scheduledResp.games : [],
     });
     dispatch({ type: "SET_INJURIES", payload: injuriesResp });
+    dispatch({ type: "SET_LINE_MOVEMENTS", payload: movementsResp });
   }
 
   async function runSafe(task) {

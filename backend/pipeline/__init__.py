@@ -15,23 +15,38 @@ from backend.pipeline.canonical_teams import (
     resolve_nba_by_tricode,
 )
 from backend.pipeline.cli import build_parser, inspect_pipeline_status, main
+from backend.pipeline.closing_odds import (
+    capture_closing_odds_for_league,
+    classify_line_movement,
+    compute_league_line_movements,
+    compute_line_move_favorable_pts,
+)
 from backend.pipeline.contracts import (
     AblationReport,
     AblationVariantResult,
+    AutoSettleReport,
     CanonicalTeamEntry,
+    ClosingOddsCaptureReport,
+    DailySyncReport,
+    GoLiveProgressSummary,
     IngestionBatchReport,
     InjuryStatus,
     LeagueInjuriesSnapshot,
+    LeagueLineMovementsResponse,
     LeaguePipelineStatus,
+    LineMovementDirection,
     PersistedModelArtifact,
     PipelineStatusReport,
     PlayerInjuryRecord,
     PromotionDecision,
     ProviderQuotaStatus,
+    SignalLineMovement,
+    SignalSettlementItem,
     TeamInjuryReport,
     TrainingCliReport,
     compute_canonical_payload_sha256,
 )
+from backend.pipeline.daily_sync import run_daily_sync
 from backend.pipeline.espn_injuries import (
     ESPN_INJURIES_ENDPOINT,
     INJURIES_CACHE_TTL_SECONDS,
@@ -45,6 +60,7 @@ from backend.pipeline.espn_injuries import (
 )
 from backend.pipeline.db_queries import (
     count_league_rows,
+    get_games_by_ids,
     list_completed_game_ids_with_box_scores,
     list_final_games_missing_box_scores,
     list_games_for_season,
@@ -83,16 +99,20 @@ from backend.pipeline.nba_bulk import (
     NbaLeagueGameLogIngestor,
     normalize_nba_season,
 )
+from backend.pipeline.settlement_sync import auto_settle_league_signals
 from backend.pipeline.trainer import train_and_persist_league_model
 
 __all__ = [
     "AblationReport",
     "AblationVariantResult",
     "ApiBasketballIngestor",
+    "AutoSettleReport",
     "BASELINE_VARIANT_NAME",
     "CacheEntryNotFoundError",
     "CanonicalTeamEntry",
     "CanonicalTeamNotFoundError",
+    "ClosingOddsCaptureReport",
+    "DailySyncReport",
     "DataLeakageError",
     "ESPN_INJURIES_ENDPOINT",
     "ESPN_NBA_BASE_URL",
@@ -100,6 +120,7 @@ __all__ = [
     "ESPN_SUMMARY_ENDPOINT",
     "EspnInjuriesClient",
     "EspnStatsIngestor",
+    "GoLiveProgressSummary",
     "HISTORICAL_IMMUTABLE_TTL_SECONDS",
     "INJURIES_CACHE_TTL_SECONDS",
     "IngestionBatchReport",
@@ -108,7 +129,9 @@ __all__ = [
     "InvalidAsOfUtcError",
     "LeagueInjuriesSnapshot",
     "LeagueIsolationError",
+    "LeagueLineMovementsResponse",
     "LeaguePipelineStatus",
+    "LineMovementDirection",
     "LiveModeRequiredError",
     "MockInjuriesClient",
     "ModelConfigMismatchError",
@@ -123,14 +146,22 @@ __all__ = [
     "PlayerInjuryRecord",
     "PromotionDecision",
     "ProviderQuotaStatus",
+    "SignalLineMovement",
+    "SignalSettlementItem",
     "TeamInjuryReport",
     "TrainingCliReport",
     "WalkForwardInsufficientDataError",
+    "auto_settle_league_signals",
     "build_parser",
+    "capture_closing_odds_for_league",
+    "classify_line_movement",
     "compute_artifact_sha256",
     "compute_canonical_payload_sha256",
+    "compute_league_line_movements",
+    "compute_line_move_favorable_pts",
     "count_league_rows",
     "format_matchup_injury_context",
+    "get_games_by_ids",
     "inspect_pipeline_status",
     "list_completed_game_ids_with_box_scores",
     "list_final_games_missing_box_scores",
@@ -153,6 +184,7 @@ __all__ = [
     "resolve_nba_by_espn_tricode",
     "resolve_nba_by_stats_id",
     "resolve_nba_by_tricode",
+    "run_daily_sync",
     "run_model_ablation",
     "train_and_persist_league_model",
 ]

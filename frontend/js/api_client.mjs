@@ -1,5 +1,5 @@
 /**
- * Relative-origin REST client covering strictly the 13 /api/v1 endpoints.
+ * Relative-origin REST client covering strictly the 14 /api/v1 endpoints.
  * Only GET and POST verbs are permitted (zero mutating edit/remove verbs).
  */
 
@@ -197,6 +197,15 @@ export function createApiClient(fetchImpl) {
       return requestJson(
         "GET",
         `/api/v1/leagues/${encodeSegment(leagueId)}/injuries${qs}`
+      );
+    },
+
+    // 14. GET /api/v1/leagues/{league_id}/line-movements
+    getLeagueLineMovements(leagueId, asOfUtc = undefined) {
+      const qs = buildQuery({ as_of_utc: asOfUtc });
+      return requestJson(
+        "GET",
+        `/api/v1/leagues/${encodeSegment(leagueId)}/line-movements${qs}`
       );
     },
   });
