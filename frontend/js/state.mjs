@@ -1,7 +1,16 @@
 /**
  * Pure immutable UI state store enforcing strict league isolation.
- * Switching activeLeagueId purges every league-scoped slice immediately.
+ * Switching activeLeagueId purges every league-scoped slice immediately
+ * while preserving purely local UI preferences (viewMode, bankroll, currency).
  */
+
+import {
+  parsePracticeBankroll,
+  sanitizePracticeCurrency,
+  sanitizeViewMode,
+} from "./guards.mjs";
+
+export const UI_PREFS_STORAGE_KEY = "bve_ui_prefs_v1";
 
 const VALID_LEAGUES = new Set(["nba", "euroleague", "ncaab"]);
 
@@ -11,6 +20,14 @@ export function createInitialState() {
     leagues: Object.freeze([]),
     activeLeagueId: "nba",
     asOfUtc: "",
+    viewMode: "simple",
+    practiceBankrollInput: "",
+    practiceBankroll: null,
+    practiceBankrollError: null,
+    practiceCurrency: "$",
+    scheduledGames: Object.freeze([]),
+    gamesById: Object.freeze({}),
+    selectedGameId: "",
     leagueStatus: null,
     lastAnalysis: null,
     lastManualAudit: null,
@@ -25,6 +42,108 @@ export function createInitialState() {
 
 function freezeArray(items) {
   return Object.freeze(Array.isArray(items) ? [...items] : []);
+}
+
+function buildGamesById(games) {
+  const map = {};
+  for (const game of games) {
+    if (game && typeof game === "object" && typeof game.game_id === "string" && game.game_id) {
+      map[game.game_id] = Object.freeze({ ...game });
+    }
+  }
+  return Object.freeze(map);
+}
+
+/**
+ * Safely load local UI preferences from an injectable Storage implementation.
+ * Never throws when storage is unavailable, blocked, or contains invalid JSON.
+ * @param {Pick<Storage, "getItem"> | null | undefined} storage
+ */
+export function loadUiPreferences(storage) {
+  const defaults = Object.freeze({
+    viewMode: "simple",
+    practiceBankrollInput: "",
+    practiceBankroll: null,
+    practiceCurrency: "$",
+  });
+  if (!storage || typeof storage.getItem !== "function") {
+    return defaults;
+  }
+  let raw = null;
+  try {
+    raw = storage.getItem(UI_PREFS_STORAGE_KEY);
+  } catch {
+    return defaults;
+  }
+  if (typeof raw !== "string" || raw.length === 0) {
+    return defaults;
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return defaults;
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return defaults;
+  }
+  const viewMode = sanitizeViewMode(parsed.viewMode);
+  const practiceCurrency = sanitizePracticeCurrency(parsed.practiceCurrency);
+  const rawBankroll =
+    typeof parsed.practiceBankrollInput === "string" ? parsed.practiceBankrollInput : "";
+  const bankrollCheck = parsePracticeBankroll(rawBankroll);
+  const validBankroll = bankrollCheck.valid && bankrollCheck.amount !== null;
+  return Object.freeze({
+    viewMode,
+    practiceBankrollInput: validBankroll ? rawBankroll.trim() : "",
+    practiceBankroll: validBankroll ? bankrollCheck.amount : null,
+    practiceCurrency,
+  });
+}
+
+/**
+ * Safely persist local-only UI preferences (never secrets or backend payloads).
+ * @param {Pick<Storage, "setItem"> | null | undefined} storage
+ * @param {{ viewMode?: unknown, practiceBankrollInput?: unknown, practiceCurrency?: unknown }} prefs
+ * @returns {boolean}
+ */
+export function saveUiPreferences(storage, prefs) {
+  if (!storage || typeof storage.setItem !== "function") {
+    return false;
+  }
+  const rawInput =
+    prefs && typeof prefs.practiceBankrollInput === "string"
+      ? prefs.practiceBankrollInput.trim()
+      : "";
+  const bankrollCheck = parsePracticeBankroll(rawInput);
+  const payload = {
+    viewMode: sanitizeViewMode(prefs?.viewMode),
+    practiceBankrollInput: bankrollCheck.valid && bankrollCheck.amount !== null ? rawInput : "",
+    practiceCurrency: sanitizePracticeCurrency(prefs?.practiceCurrency),
+  };
+  try {
+    storage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely remove local-only UI preferences from storage.
+ * @param {Pick<Storage, "removeItem"> | null | undefined} storage
+ * @returns {boolean}
+ */
+export function clearUiPreferences(storage) {
+  if (!storage || typeof storage.removeItem !== "function") {
+    return false;
+  }
+  try {
+    storage.removeItem(UI_PREFS_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -43,6 +162,79 @@ export function reduceState(state, action) {
 
     case "CLEAR_ERROR":
       return Object.freeze({ ...state, globalError: null });
+
+    case "SET_VIEW_MODE":
+      return Object.freeze({
+        ...state,
+        viewMode: sanitizeViewMode(payload),
+      });
+
+    case "SET_PRACTICE_BANKROLL": {
+      const raw = typeof payload === "string" ? payload : payload === null || payload === undefined ? "" : String(payload);
+      const check = parsePracticeBankroll(raw);
+      return Object.freeze({
+        ...state,
+        practiceBankrollInput: raw,
+        practiceBankroll: check.valid ? check.amount : null,
+        practiceBankrollError: check.error,
+      });
+    }
+
+    case "SET_PRACTICE_CURRENCY":
+      return Object.freeze({
+        ...state,
+        practiceCurrency: sanitizePracticeCurrency(payload),
+      });
+
+    case "CLEAR_PRACTICE_BANKROLL":
+      return Object.freeze({
+        ...state,
+        practiceBankrollInput: "",
+        practiceBankroll: null,
+        practiceBankrollError: null,
+      });
+
+    case "HYDRATE_UI_PREFS": {
+      const prefs = payload && typeof payload === "object" ? payload : {};
+      const rawInput =
+        typeof prefs.practiceBankrollInput === "string" ? prefs.practiceBankrollInput : "";
+      const check = parsePracticeBankroll(rawInput);
+      const validAmount = check.valid && check.amount !== null ? check.amount : null;
+      return Object.freeze({
+        ...state,
+        viewMode: sanitizeViewMode(prefs.viewMode),
+        practiceBankrollInput: validAmount !== null ? rawInput.trim() : "",
+        practiceBankroll: validAmount,
+        practiceBankrollError: null,
+        practiceCurrency: sanitizePracticeCurrency(prefs.practiceCurrency),
+      });
+    }
+
+    case "SET_SCHEDULED_GAMES": {
+      const list = Array.isArray(payload) ? payload : [];
+      const frozenGames = freezeArray(list);
+      const gamesById = buildGamesById(frozenGames);
+      const keepCurrent =
+        state.selectedGameId && Object.hasOwn(gamesById, state.selectedGameId);
+      const firstId =
+        frozenGames.length > 0 &&
+        frozenGames[0] &&
+        typeof frozenGames[0].game_id === "string"
+          ? frozenGames[0].game_id
+          : "";
+      return Object.freeze({
+        ...state,
+        scheduledGames: frozenGames,
+        gamesById,
+        selectedGameId: keepCurrent ? state.selectedGameId : firstId,
+      });
+    }
+
+    case "SET_SELECTED_GAME":
+      return Object.freeze({
+        ...state,
+        selectedGameId: typeof payload === "string" ? payload : "",
+      });
 
     case "SET_SYSTEM_STATUS": {
       const status = payload && typeof payload === "object" ? payload : null;
@@ -75,6 +267,9 @@ export function reduceState(state, action) {
       return Object.freeze({
         ...state,
         activeLeagueId: nextLeague,
+        scheduledGames: Object.freeze([]),
+        gamesById: Object.freeze({}),
+        selectedGameId: "",
         leagueStatus: null,
         lastAnalysis: null,
         lastManualAudit: null,

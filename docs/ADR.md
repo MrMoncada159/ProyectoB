@@ -433,3 +433,39 @@ La verificación real realizada el `2026-12-22` demostró dos bloqueos en las fu
 
 #### Verificación
 Casos `E01–E14` y `T01–T06` de `specs/08b-espn-ingestor.md`, cobertura `>= 90 %` (líneas y ramas) en `backend/pipeline/`, regresión intacta de los 10 paquetes backend y Node v26 (`>= 80 %`), y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0012 — Interfaz intuitiva con divulgación progresiva, endpoint aditivo de partidos programados y `explainers.mjs`
+
+- **Estado:** Aceptada (2026-12-22, junto con APROBADA SPEC 09)
+- **Fecha:** 2026-12-22
+- **Spec relacionada:** `specs/09-intuitive-ui.md`
+
+#### Contexto
+La interfaz de Spec 07 expuso toda la información técnica simultáneamente (tablas, KPIs, cuotas, calibración y formularios) sin capa introductoria para personas sin experiencia previa en apuestas deportivas. Adicionalmente, la auditoría real previa a Spec 09 detectó dos huecos de contrato: `backend/api/routes.py` expone 11 endpoints pero carece de `GET /api/v1/leagues/{league_id}/games`, y `SignalRecord` solo expone `game_id` (sin `home_team_name`, `away_team_name` ni parámetros crudos `(mu, sigma)`). Por último, la Constitución (§0, §1, §3, §4) exige mantener intactos los enums exactos del backend, la CSP `'self'`, cero dependencias externas y la inmutabilidad de Specs 01–06.
+
+#### Decisión
+1. **Endpoint aditivo de solo lectura en `backend/web/app.py` (`Q1` Opción B):** se agrega `GET /api/v1/leagues/{league_id}/games` (query opcional `as_of_utc`, modelos `STRICT` `ScheduledGameSummary` y `ScheduledGamesResponse`, filtrado `league_id`, `status == SCHEDULED`, `tipoff_utc >= cutoff`, orden `(tipoff_utc, game_id)`, cero llamadas externas, HTTP `404` liga inexistente y `422` `as_of_utc` inválido/naive) delegando en `container.games_provider(...)`. Specs 01–06 y `backend/pipeline/` quedan intactos y `backend/web/` conserva exactamente `3` archivos `.py`.
+2. **Módulo puro `frontend/js/explainers.mjs` (`Q2`):** se separa toda la traducción humana determinista (`Spread`/`Over`/`Under` en líneas `.5`, `.0`, `.25`, `.75` y alternativas), el cálculo visual de banca de práctica, el resumen en 1 frase, el parseo defensivo de `features_json`/`gemini_json`, las tarjetas de Modo Simple, la barra global compacta y el glosario desplegable en un 7.º módulo puro JS (`10` archivos en `frontend/`, actualizando `assert len(fe_files) == 10` en `tests/test_web_e2e.py`).
+3. **Preferencias estrictamente locales en `localStorage` (`Q3`, `Q4`):** se persisten únicamente la banca de práctica, el símbolo visual compacto (`$`, `€`, `u`, por defecto `$` siempre acompañado de `(práctica)`) y la última pestaña activa bajo la clave `"bve_ui_prefs_v1"` con botón `"Limpiar"`; cero datos del backend ni secretos, y manejo seguro si `localStorage` está bloqueado o corrupto.
+4. **Divulgación progresiva y alertas compactas (`Q5`, `Q6`):** en **Modo Simple** se muestran primero las tarjetas `APROBAR` y `REVISION_MANUAL` visibles, agrupando las `DESCARTAR` dentro de un `<details>` colapsado (`"Ver partidos descartados (N)"`), y cada tarjeta incluye un `<details>` nativo *"Más información / ¿Por qué?"* (declarando con honestidad si `(μ, σ)` no viene en el snapshot). La barra superior en **Modo Simple** permanece compacta (modo real/mock, `EN_PRUEBAS`/`LISTA_PARA_OPERAR`, y alertas solo si hay `cap_reached === true` o `warnings`), manteniendo el desglose numérico completo de los 4 proveedores en **Panel Avanzado**.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| No añadir `GET /games` (`Q1` Opción A) | Cero cambios en Python | No permite elegir partidos con nombres reales antes de lanzar `/analyze/slate` ni mostrar nombres reales en tarjetas | Peor experiencia para principiantes |
+| Añadir `GET /games` en `backend/api/routes.py` | Agrupa los endpoints en `backend/api/` | Reabre Spec 06 cerrada sin necesidad | `backend/web/app.py` ya compone `create_app` |
+| Mantener `9` archivos sin `explainers.mjs` | No toca `assert len(fe_files)` | Mezcla traducciones/glosario con `formatters.mjs` y `renderers.mjs`, dificultando pruebas focalizadas | Menor cohesión modular (`Q2`) |
+| Persistir preferencias en memoria solamente | Sin código de `localStorage` | El usuario tendría que reescribir su banca de práctica y pestaña en cada recarga | Fricción innecesaria (`Q3`) |
+| Mostrar `DESCARTAR` desplegadas junto a `APROBAR` | Todo visible sin clic | Satura al usuario principiante con jugadas que no aplican | Contradice divulgación progresiva (`Q5`) |
+
+#### Consecuencias
+- **Positivas:** curva de aprendizaje drásticamente menor sin perder ningún dato técnico, nombres reales de equipos en selector y tarjetas, cero dependencias nuevas (`npm`/bundler/CDN), CSP `'self'` intacta y aislamiento total respecto a Specs 01–06 y `backend/pipeline/`.
+- **Negativas / costes:** `frontend/` pasa de `9` a `10` archivos y el cálculo de banca de práctica solo muestra montos cuando `verdict === "APROBAR"` (por diseño conservador).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E18` y `T01–T07` de `specs/09-intuitive-ui.md`, cobertura Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, cobertura `backend/web >= 85 %` (líneas y ramas), regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.

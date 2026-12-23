@@ -36,6 +36,7 @@ JS_FILES = (
     "api_client.mjs",
     "calibration_svg.mjs",
     "state.mjs",
+    "explainers.mjs",
     "renderers.mjs",
     "app.mjs",
 )
@@ -88,6 +89,11 @@ def _make_mock_env(db_path: Path) -> EnvSettings:
 def _render_via_node(payload: dict[str, Any]) -> str:
     script = """
 import {
+  renderGlobalStatusBanner,
+  renderGlossaryAccordion,
+  renderSimpleSignalCards,
+} from './frontend/js/explainers.mjs';
+import {
   renderAnalysisPanel,
   renderImmutableSnapshot,
   renderLeagueBoardAndGate,
@@ -98,9 +104,17 @@ let raw = '';
 for await (const chunk of process.stdin) { raw += chunk; }
 const data = JSON.parse(raw);
 const out = [
+  renderGlobalStatusBanner(data.systemStatus, data.leagueStatus),
+  renderSimpleSignalCards(data.analysis, {
+    gamesById: data.gamesById || {},
+    bankroll: 1000,
+    currency: '$',
+    readinessStatus: data.leagueStatus?.go_live_gate?.readiness_status || 'EN_PRUEBAS',
+  }),
+  renderGlossaryAccordion(),
   renderSystemStatusBar(data.systemStatus),
   renderLeagueBoardAndGate(data.leagueStatus),
-  renderAnalysisPanel(data.analysis),
+  renderAnalysisPanel(data.analysis, { gamesById: data.gamesById || {} }),
   renderImmutableSnapshot(data.snapshot),
   renderMetricsAndCalibration(data.metrics),
 ].join('\\n');
@@ -170,6 +184,23 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
     assert r_status.status_code == 200
     status_json = r_status.json()
     assert status_json["go_live_gate"]["readiness_status"] == "EN_PRUEBAS"
+
+    # 3b. GET /leagues/nba/games (without and with explicit as_of_utc)
+    r_games_default = client.get("/api/v1/leagues/nba/games")
+    assert r_games_default.status_code == 200
+    games_payload = r_games_default.json()
+    assert games_payload["league_id"] == "nba"
+    assert len(games_payload["games"]) == 3
+    game_keys = [(g["tipoff_utc"], g["game_id"]) for g in games_payload["games"]]
+    assert game_keys == sorted(game_keys)
+    assert all(g["home_team_name"] and g["away_team_name"] for g in games_payload["games"])
+    for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
+        assert secret not in r_games_default.text
+    games_by_id = {g["game_id"]: g for g in games_payload["games"]}
+
+    r_games_explicit = client.get(f"/api/v1/leagues/nba/games?as_of_utc={as_of_iso}")
+    assert r_games_explicit.status_code == 200
+    assert r_games_explicit.json()["games"] == games_payload["games"]
 
     # 4. POST /leagues/nba/analyze/slate (including alternate lines)
     r_slate = client.post(
@@ -293,11 +324,16 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
             "analysis": slate_json,
             "snapshot": snap_json,
             "metrics": metrics_json,
+            "gamesById": games_by_id,
         }
     )
     assert "MOCK_MODE ACTIVO" in rendered
     assert "EN_PRUEBAS" in rendered
     assert "Snapshot inmutable" in rendered
+    assert "Mas informacion / ¿Por que?" in rendered
+    assert "EV% (Valor Esperado)" in rendered
+    assert games_payload["games"][0]["home_team_name"] in rendered
+    assert "<details" in rendered
     assert "<svg " in rendered
     assert "<input" not in rendered
     assert "<textarea" not in rendered
@@ -323,6 +359,11 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     for bad_path in ("/assets/../.env", "/assets/..%2f.env", "/assets/%2e%2e/pyproject.toml"):
         resp = client.get(bad_path)
         assert resp.status_code == 404
+
+    # T07: GET /leagues/{id}/games validation errors and live empty DB (zero outbound network)
+    assert client.get("/api/v1/leagues/unknown/games").status_code == 404
+    assert client.get("/api/v1/leagues/nba/games?as_of_utc=2027-07-17T16:00:00").status_code == 422
+    assert client.get("/api/v1/leagues/nba/games?as_of_utc=not-a-date").status_code == 422
 
     # MOCK_MODE=false without API keys fails closed
     with pytest.raises(SecretConfigurationError):
@@ -350,6 +391,10 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_live.json()["mock_mode"] is False
     for secret in (SECRET_ODDS, SECRET_GEMINI, SECRET_BASKET):
         assert secret not in r_live.text
+
+    r_live_games = live_client.get("/api/v1/leagues/nba/games")
+    assert r_live_games.status_code == 200
+    assert r_live_games.json()["games"] == []
 
     r_slate_live = live_client.post(
         "/api/v1/leagues/nba/analyze/slate",
@@ -395,7 +440,7 @@ def test_t08_static_hygiene_backend_web_and_frontend() -> None:
     verb_re = re.compile(r"\b(PUT|PATCH|DELETE)\b")
     inline_script_re = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
     fe_files = sorted(p for p in FRONTEND_DIR.rglob("*") if p.is_file())
-    assert len(fe_files) == 9
+    assert len(fe_files) == 10
     for path in fe_files:
         text = path.read_text(encoding="utf-8")
         for token in fe_forbidden:

@@ -602,3 +602,395 @@ button.btn-secondary:hover {
   padding: 1rem 1.5rem 2rem;
   font-size: 0.82rem;
 }
+
+[hidden] {
+  display: none !important;
+}
+
+.view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.view-tab {
+  min-height: 44px;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.55rem 1.1rem;
+  font-weight: 700;
+}
+
+.view-tab:hover {
+  background: #243245;
+}
+
+.view-tab.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.view-panel {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.compact-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin-bottom: 0.6rem;
+  font-size: 0.88rem;
+}
+
+.compact-status-mock {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+}
+
+.compact-status-live {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+}
+
+.compact-sep {
+  color: var(--muted);
+}
+
+.compact-league {
+  font-weight: 600;
+}
+
+.compact-note {
+  color: var(--text);
+}
+
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.85rem;
+}
+
+.step-head h2 {
+  margin: 0;
+}
+
+.step-pill {
+  display: inline-block;
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.bankroll-panel {
+  margin-top: 0.9rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.9rem;
+}
+
+.bankroll-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.bankroll-input-field {
+  flex: 1 1 180px;
+}
+
+.bankroll-currency-field {
+  flex: 0 1 140px;
+}
+
+.bankroll-row input,
+.bankroll-row select,
+.bankroll-row button,
+.simple-analyze-grid select,
+.simple-actions button {
+  min-height: 44px;
+}
+
+.field-error {
+  margin-top: 0.4rem;
+  color: #fca5a5;
+  font-size: 0.84rem;
+  min-height: 1.1rem;
+}
+
+.bankroll-disclaimer {
+  margin: 0.4rem 0 0;
+  font-size: 0.82rem;
+}
+
+.simple-analyze-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) auto;
+  gap: 0.85rem;
+  align-items: flex-end;
+}
+
+.simple-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.extra-options {
+  margin-top: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  padding: 0.65rem 0.85rem;
+}
+
+.extra-options summary,
+.signal-details summary,
+.discarded-group summary,
+.glossary-item summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.extra-options-body {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+
+.simple-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.simple-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.simple-card-approve {
+  border-left-color: var(--ok);
+}
+
+.simple-card-review {
+  border-left-color: var(--warn);
+}
+
+.simple-card-discard {
+  border-left-color: #64748b;
+  opacity: 0.92;
+}
+
+.simple-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.simple-matchup {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.simple-meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 0.2rem;
+}
+
+.simple-verdict {
+  text-align: right;
+}
+
+.simple-verdict-sub {
+  color: var(--muted);
+  font-size: 0.76rem;
+  margin-top: 0.2rem;
+}
+
+.simple-bet-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+
+.simple-bet-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.simple-bet-expl {
+  margin: 0.25rem 0 0;
+  color: #cbd5e1;
+  font-size: 0.88rem;
+}
+
+.simple-stake-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.simple-stake-label {
+  color: var(--muted);
+}
+
+.simple-odds-chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.82rem;
+  font-family: var(--mono);
+}
+
+.simple-reason {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.signal-details {
+  border-top: 1px solid var(--border);
+  padding-top: 0.45rem;
+}
+
+.details-body {
+  display: grid;
+  gap: 0.65rem;
+  padding-top: 0.5rem;
+}
+
+.help-line {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.detail-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.84rem;
+}
+
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.discarded-group {
+  margin-top: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.empty-state {
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  color: #cbd5e1;
+}
+
+.glossary-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.glossary-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.85rem;
+}
+
+.glossary-item p {
+  margin: 0.35rem 0 0.25rem;
+  color: #cbd5e1;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 1024px) {
+  .simple-analyze-grid {
+    grid-template-columns: 1fr;
+  }
+  .simple-cards-grid {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    padding: 0.85rem 1rem;
+  }
+  .container {
+    padding: 0.85rem;
+  }
+  .card {
+    padding: 0.95rem;
+  }
+  .view-tab {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+  .board-grid,
+  .simple-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .simple-verdict {
+    text-align: left;
+  }
+  .simple-actions {
+    flex-direction: column;
+  }
+  .simple-actions button,
+  .bankroll-row button {
+    width: 100%;
+  }
+  .kv-grid {
+    grid-template-columns: 1fr;
+  }
+}

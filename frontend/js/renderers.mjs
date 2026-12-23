@@ -206,12 +206,20 @@ function extractAnalysisSignals(analysis) {
   return [];
 }
 
-function renderAnalysisTable(signals, title) {
+function renderAnalysisTable(signals, title, gamesById = {}) {
   if (signals.length === 0) {
     return `<h4>${escapeHtml(title)}</h4><p class="muted">Sin lineas emitidas para esta categoria.</p>`;
   }
+  const map = gamesById && typeof gamesById === "object" ? gamesById : {};
   const rows = signals
     .map((s) => {
+      const gameInfo = Object.hasOwn(map, s.game_id) ? map[s.game_id] : null;
+      const gameCell =
+        gameInfo &&
+        typeof gameInfo.home_team_name === "string" &&
+        typeof gameInfo.away_team_name === "string"
+          ? `${escapeHtml(gameInfo.home_team_name)} vs ${escapeHtml(gameInfo.away_team_name)}<br><code>${escapeHtml(s.game_id)}</code>`
+          : `<code>${escapeHtml(s.game_id)}</code>`;
       const breakers =
         Array.isArray(s.breakers) && s.breakers.length
           ? s.breakers.map((b) => `<span class="chip">${escapeHtml(formatBreaker(b))}</span>`).join(" ")
@@ -229,7 +237,7 @@ function renderAnalysisTable(signals, title) {
       const sigIdAttr = s.signal_id !== null && s.signal_id !== undefined ? escapeHtml(s.signal_id) : "";
       return [
         `<tr>`,
-        `<td><code>${escapeHtml(s.game_id)}</code></td>`,
+        `<td>${gameCell}</td>`,
         `<td><code>${escapeHtml(s.market)}</code></td>`,
         `<td><code>${escapeHtml(s.selection)}</code> ${escapeHtml(formatLine(s.line, s.market))}</td>`,
         `<td>${escapeHtml(s.bookmaker_key)} · <strong>${escapeHtml(formatOdds(s.decimal_odds))}</strong></td>`,
@@ -260,8 +268,9 @@ function renderAnalysisTable(signals, title) {
 
 /**
  * Vista 3a: Analysis results separating main lines and alternate lines.
+ * Optional options.gamesById enriches rows with real team names when available.
  */
-export function renderAnalysisPanel(analysis) {
+export function renderAnalysisPanel(analysis, options = {}) {
   if (!analysis || typeof analysis !== "object") {
     return `<p class="muted">Ejecuta un analisis de partido o jornada para inspeccionar lineas y veredictos del backend.</p>`;
   }
@@ -277,11 +286,12 @@ export function renderAnalysisPanel(analysis) {
     ? `<div class="banner banner-warn"><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
     : "";
 
+  const gamesById = options && typeof options === "object" ? options.gamesById : {};
   return [
     `<div class="summary-line">${escapeHtml(summary)}</div>`,
     warnHtml,
-    renderAnalysisTable(mainLines, "Lineas principales"),
-    renderAnalysisTable(altLines, "Lineas alternativas"),
+    renderAnalysisTable(mainLines, "Lineas principales", gamesById),
+    renderAnalysisTable(altLines, "Lineas alternativas", gamesById),
   ].join("");
 }
 

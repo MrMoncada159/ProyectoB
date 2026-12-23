@@ -1,0 +1,416 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  calculatePracticeStakeAmount,
+  extractTechnicalDetails,
+  renderGlobalStatusBanner,
+  renderGlossaryAccordion,
+  renderSimpleSignalCards,
+  summarizeSignalReason,
+  translateBetHuman,
+} from "../../frontend/js/explainers.mjs";
+
+const XSS = `<script>alert("xss")</script><img src=x onerror=alert(1)>`;
+
+describe("Spec 09 T01-T05 — explainers.mjs", () => {
+  it("T01: computes practice stake amounts safely and forces 0 unless APROBAR (E01-E05)", () => {
+    const approvedUsd = calculatePracticeStakeAmount({
+      verdict: "APROBAR",
+      stakePct: 1.25,
+      bankroll: 1000,
+      currency: "$",
+    });
+    assert.equal(approvedUsd.showAmount, true);
+    assert.equal(approvedUsd.effectivePct, 1.25);
+    assert.equal(approvedUsd.amount, 12.5);
+    assert.equal(approvedUsd.label.includes("$12.50 (practica)"), true);
+
+    const approvedEur = calculatePracticeStakeAmount({
+      verdict: "APROBAR",
+      stakePct: 2.0,
+      bankroll: 500,
+      currency: "€",
+    });
+    assert.equal(approvedEur.label.includes("€10.00 (practica)"), true);
+
+    const approvedUnits = calculatePracticeStakeAmount({
+      verdict: "APROBAR",
+      stakePct: 1.5,
+      bankroll: 100,
+      currency: "u",
+    });
+    assert.equal(approvedUnits.label.includes("1.50 u (practica)"), true);
+
+    const noBankroll = calculatePracticeStakeAmount({
+      verdict: "APROBAR",
+      stakePct: 1.0,
+      bankroll: null,
+      currency: "$",
+    });
+    assert.equal(noBankroll.showAmount, false);
+    assert.equal(noBankroll.amount, null);
+    assert.equal(noBankroll.label, "1.00% de la banca");
+
+    const zeroStake = calculatePracticeStakeAmount({
+      verdict: "APROBAR",
+      stakePct: 0,
+      bankroll: 1000,
+      currency: "$",
+    });
+    assert.equal(zeroStake.effectivePct, 0);
+    assert.equal(zeroStake.label, "0.00% de la banca");
+
+    const review = calculatePracticeStakeAmount({
+      verdict: "REVISION_MANUAL",
+      stakePct: 1.8,
+      bankroll: 1000,
+      currency: "$",
+      recommendedStakePct: 1.8,
+    });
+    assert.equal(review.showAmount, false);
+    assert.equal(review.effectivePct, 0);
+    assert.equal(review.amount, null);
+    assert.equal(review.label.includes("$0.00 (practica)"), true);
+    assert.equal(review.note.includes("1.80%"), true);
+
+    const reviewNoBankroll = calculatePracticeStakeAmount({
+      verdict: "REVISION_MANUAL",
+      stakePct: 0,
+      bankroll: null,
+      currency: "$",
+    });
+    assert.equal(reviewNoBankroll.label, "0.00% efectivo (pendiente de revision)");
+    assert.equal(reviewNoBankroll.note, null);
+
+    const discard = calculatePracticeStakeAmount({
+      verdict: "DESCARTAR",
+      stakePct: 1.5,
+      bankroll: 1000,
+      currency: "$",
+    });
+    assert.equal(discard.effectivePct, 0);
+    assert.equal(discard.amount, null);
+    assert.equal(discard.label, "0.00% — No apostar");
+
+    const bogus = calculatePracticeStakeAmount({
+      verdict: "OK",
+      stakePct: 1.5,
+      bankroll: 1000,
+      currency: "$",
+    });
+    assert.equal(bogus.effectivePct, 0);
+    assert.equal(bogus.amount, null);
+  });
+
+  it("T02: translates all 12 spread/total line patterns including quarters and alternates (E06-E09)", () => {
+    assert.equal(translateBetHuman({ market: "spread", selection: "home", line: NaN }).title, "Linea no disponible");
+
+    const spNegHalf = translateBetHuman({
+      market: "spread",
+      selection: "home",
+      line: -7.5,
+      homeTeam: "Celtics",
+      awayTeam: "Lakers",
+      isAlternate: true,
+    });
+    assert.equal(spNegHalf.title, "Celtics -7.5");
+    assert.equal(spNegHalf.explanation.includes("8 puntos o mas"), true);
+    assert.equal(spNegHalf.isAlternate, true);
+
+    const spPosHalf = translateBetHuman({
+      market: "spread",
+      selection: "away",
+      line: 7.5,
+      homeTeam: "Celtics",
+      awayTeam: "Lakers",
+    });
+    assert.equal(spPosHalf.title, "Lakers +7.5");
+    assert.equal(spPosHalf.explanation.includes("hasta 7 puntos"), true);
+
+    const spNegInt = translateBetHuman({ market: "spread", selection: "home", line: -4.0 });
+    assert.equal(spNegInt.isIntegerLine, true);
+    assert.equal(spNegInt.explanation.includes("exactamente 4, se devuelve"), true);
+
+    const spPosInt = translateBetHuman({ market: "spread", selection: "away", line: 4.0 });
+    assert.equal(spPosInt.isIntegerLine, true);
+    assert.equal(spPosInt.explanation.includes("pierde por exactamente 4, se devuelve"), true);
+
+    const spZero = translateBetHuman({ market: "spread", selection: "home", line: -0.0 });
+    assert.equal(spZero.isIntegerLine, true);
+    assert.equal(spZero.title.includes("-0"), false);
+    assert.equal(spZero.explanation.includes("si empata"), true);
+
+    const spQuarterNeg = translateBetHuman({ market: "spread", selection: "home", line: -3.25 });
+    assert.equal(spQuarterNeg.isQuarterLine, true);
+    assert.equal(spQuarterNeg.explanation.includes("-3.5 y -3.0"), true);
+
+    const spQuarterPos = translateBetHuman({ market: "spread", selection: "away", line: 3.75 });
+    assert.equal(spQuarterPos.isQuarterLine, true);
+    assert.equal(spQuarterPos.explanation.includes("+3.5 y +4.0"), true);
+
+    const totOverHalf = translateBetHuman({ market: "total", selection: "over", line: 224.5 });
+    assert.equal(totOverHalf.title, "Mas de 224.5 puntos (Over)");
+    assert.equal(totOverHalf.explanation.includes("minimo 225 puntos"), true);
+
+    const totUnderHalf = translateBetHuman({ market: "total", selection: "under", line: 224.5 });
+    assert.equal(totUnderHalf.title, "Menos de 224.5 puntos (Under)");
+    assert.equal(totUnderHalf.explanation.includes("maximo 224 puntos"), true);
+
+    const totOverInt = translateBetHuman({ market: "total", selection: "over", line: 220.0 });
+    assert.equal(totOverInt.isIntegerLine, true);
+    assert.equal(totOverInt.explanation.includes("exactamente 220, se devuelve"), true);
+
+    const totOverQ = translateBetHuman({ market: "total", selection: "over", line: 221.25 });
+    assert.equal(totOverQ.isQuarterLine, true);
+    assert.equal(totOverQ.explanation.includes("221.0 y 221.5"), true);
+
+    const totUnderQ = translateBetHuman({ market: "total", selection: "under", line: 221.75 });
+    assert.equal(totUnderQ.isQuarterLine, true);
+    assert.equal(totUnderQ.explanation.includes("221.5 y 222.0"), true);
+  });
+
+  it("T03: covers all 10 summarizeSignalReason priority branches", () => {
+    assert.equal(summarizeSignalReason(null).includes("conservadora"), true);
+    assert.equal(
+      summarizeSignalReason({ breakers: ["missing_critical_data"] }).includes("Faltan datos"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: ["daily_exposure_exhausted"] }).includes("6%"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: ["drawdown_limit"] }).includes("drawdown"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: ["sigma_above_max"] }).includes("varianza"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        gemini_json: JSON.stringify({ qualitative_flag: "block" }),
+      }).includes("bloquea"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        gemini_json: JSON.stringify({ qualitative_flag: "caution" }),
+      }).includes("cautela"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        verdict: "REVISION_MANUAL",
+        recommended_stake_pct: 1.0,
+        gemini_json: null,
+      }).includes("falta completar"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: ["ev_below_min"] }).includes("EV% bajo"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: [], verdict: "APROBAR" }).includes("Ventaja matematica"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({ breakers: [], verdict: "DESCARTAR" }).includes("conservadora"),
+      true
+    );
+  });
+
+  it("T04: parses technical details defensively and renders cards + glossary XSS-safe (E10, E11, E16)", () => {
+    assert.equal(extractTechnicalDetails(null).hasProjectionParams, false);
+    const corrupt = extractTechnicalDetails({
+      features_json: "{broken",
+      raw_odds_json: 42,
+      gemini_json: '"string"',
+    });
+    assert.equal(corrupt.hasProjectionParams, false);
+    assert.equal(corrupt.warnings.length, 3);
+
+    const validDetails = extractTechnicalDetails({
+      features_json: JSON.stringify({
+        is_neutral_site: true,
+        data_cutoff_utc: "2027-07-17T12:00:00.000000Z",
+        home: {
+          team_id: "h1",
+          short: { ortg: 118.2, drtg: 109.1, pace: 99.4, efg_pct: 0.56 },
+          rest_hours: 48,
+          is_back_to_back: true,
+          is_three_in_four: true,
+        },
+        away: null,
+      }),
+      raw_odds_json: { decimal_odds: 1.95 },
+      gemini_json: JSON.stringify({
+        report: {
+          qualitative_flag: "clear",
+          load_management_risk: "low",
+          summary: `OK ${XSS}`,
+          key_injuries: ["None"],
+          red_flags: [],
+        },
+        from_cache: true,
+        is_stale: true,
+      }),
+    });
+    assert.equal(validDetails.featuresSummary.isNeutralSite, true);
+    assert.equal(validDetails.geminiSummary.fromCache, true);
+    assert.equal(validDetails.geminiSummary.isStale, true);
+
+    assert.equal(renderSimpleSignalCards(null).includes("Analizar jornada completa"), true);
+    assert.equal(
+      renderSimpleSignalCards({ signals: [], warnings: [`warn ${XSS}`] }).includes("No se encontraron lineas"),
+      true
+    );
+
+    const html = renderSimpleSignalCards(
+      {
+        game_results: [
+          {
+            signals: [
+              {
+                signal_id: 1,
+                game_id: "nba-1",
+                tipoff_utc: "2027-07-17T19:00:00.000000Z",
+                market: "spread",
+                is_alternate: false,
+                selection: "home",
+                line: -4.5,
+                bookmaker_key: "pinnacle",
+                decimal_odds: 1.95,
+                model_prob: 0.58,
+                market_fair_prob: 0.51,
+                fair_odds: 1.72,
+                ev_pct: 13.1,
+                recommended_stake_pct: 1.2,
+                stake_pct: 1.2,
+                breakers: [],
+                model_version: "nba-v1",
+                verdict: "APROBAR",
+                features_json: JSON.stringify({
+                  is_neutral_site: false,
+                  data_cutoff_utc: "2027-07-17T12:00:00.000000Z",
+                  home: { short: { ortg: 115, drtg: 110, pace: 100, efg_pct: 0.54 }, rest_hours: 48, is_back_to_back: false, is_three_in_four: false },
+                  away: { short: { ortg: 110, drtg: 112, pace: 98, efg_pct: 0.51 }, rest_hours: 24, is_back_to_back: true, is_three_in_four: false },
+                }),
+                gemini_json: JSON.stringify({
+                  qualitative_flag: "clear",
+                  load_management_risk: "low",
+                  summary: XSS,
+                  key_injuries: [XSS],
+                  red_flags: [],
+                }),
+              },
+              {
+                signal_id: 2,
+                game_id: "nba-2",
+                market: "total",
+                is_alternate: true,
+                selection: "over",
+                line: 224.5,
+                bookmaker_key: "pinnacle",
+                decimal_odds: 1.9,
+                ev_pct: -2.0,
+                recommended_stake_pct: 0,
+                stake_pct: 0,
+                breakers: ["ev_below_min"],
+                model_version: "nba-v1",
+                verdict: "DESCARTAR",
+                features_json: "{bad",
+                gemini_json: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        gamesById: {
+          "nba-1": { home_team_name: `Celtics ${XSS}`, away_team_name: "Lakers" },
+        },
+        bankroll: 1000,
+        currency: "$",
+        readinessStatus: "EN_PRUEBAS",
+      }
+    );
+
+    assert.equal(html.includes("Mas informacion / ¿Por que?"), true);
+    assert.equal(html.includes("Ver partidos descartados (1)"), true);
+    assert.equal(html.includes("Proyeccion cruda (μ, σ): no incluida"), true);
+    assert.equal(html.includes("Linea alternativa"), true);
+    assert.equal(html.includes("Simulado / EN_PRUEBAS"), true);
+    assert.equal(html.includes("$12.00 (practica)"), true);
+    assert.equal(html.includes("Auditar con Gemini"), true);
+    assert.equal(html.includes("<script>"), false);
+    assert.equal(html.includes("<input"), false);
+    assert.equal(html.includes("<textarea"), false);
+    assert.equal(html.includes("<select"), false);
+
+    const onlyDiscarded = renderSimpleSignalCards({
+      signals: [{ game_id: "g9", market: "total", selection: "under", line: 210.5, verdict: "DESCARTAR" }],
+    });
+    assert.equal(onlyDiscarded.includes("Ninguna jugada paso a APROBAR"), true);
+    assert.equal(onlyDiscarded.includes("Ver partidos descartados (1)"), true);
+
+    const glossary = renderGlossaryAccordion();
+    assert.equal(glossary.includes("EV% (Valor Esperado)"), true);
+    assert.equal(glossary.includes("Go-Live Gate"), true);
+    assert.equal(glossary.includes("<details"), true);
+    assert.equal(glossary.includes("<input"), false);
+  });
+
+  it("T05: renders compact global status banner with cap and inconsistent gate alerts (E13-E15)", () => {
+    assert.equal(renderGlobalStatusBanner(null, null).includes("Cargando"), true);
+    const mockHtml = renderGlobalStatusBanner(
+      {
+        mock_mode: true,
+        providers: [
+          { provider: "odds_api", used: 50, limit: 50, remaining: 0, cap_reached: true },
+          { provider: "gemini_api", used: 1, limit: 30, remaining: 29, cap_reached: false },
+        ],
+        warnings: [`Stale cache ${XSS}`],
+      },
+      {
+        league_id: "nba",
+        go_live_gate: {
+          readiness_status: "LISTA_PARA_OPERAR",
+          min_signals_met: false,
+          positive_clv_met: true,
+          beats_market_logloss_met: true,
+          calibration_reviewed: true,
+        },
+      }
+    );
+    assert.equal(mockHtml.includes("MOCK_MODE ACTIVO"), true);
+    assert.equal(mockHtml.includes("HARD CAP ALCANZADO"), true);
+    assert.equal(mockHtml.includes("odds_api"), true);
+    assert.equal(mockHtml.includes("quota-grid"), false);
+    assert.equal(mockHtml.includes("EN_PRUEBAS"), true);
+    assert.equal(mockHtml.includes("Inconsistencia en Gate"), true);
+    assert.equal(mockHtml.includes("<script>"), false);
+
+    const liveClean = renderGlobalStatusBanner(
+      { mock_mode: false, providers: [], warnings: [] },
+      {
+        league_id: "nba",
+        go_live_gate: {
+          readiness_status: "LISTA_PARA_OPERAR",
+          min_signals_met: true,
+          positive_clv_met: true,
+          beats_market_logloss_met: true,
+          calibration_reviewed: true,
+        },
+      }
+    );
+    assert.equal(liveClean.includes("MODO REAL"), true);
+    assert.equal(liveClean.includes("LISTA_PARA_OPERAR"), true);
+    assert.equal(liveClean.includes("HARD CAP ALCANZADO"), false);
+  });
+});

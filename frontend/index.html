@@ -11,196 +11,280 @@
     <div class="header-top">
       <div>
         <h1>Basketball Value Engine</h1>
-        <p class="subtitle">Motor cuantitativo auditable de Spreads y Totales · NBA · Euroliga · NCAAB</p>
+        <p class="subtitle">Analisis claro y auditable de Spreads y Totales · NBA · Euroliga · NCAAB</p>
       </div>
       <button type="button" id="btn-refresh-system" class="btn-secondary">Actualizar estado</button>
     </div>
     <div id="global-error" aria-live="assertive"></div>
-    <div id="system-status-bar" aria-live="polite"></div>
+    <div id="global-status-banner" aria-live="polite"></div>
+    <div class="view-tabs" role="tablist" aria-label="Modo de interfaz">
+      <button type="button" id="tab-simple" class="view-tab is-active" role="tab" aria-selected="true" aria-controls="panel-simple" tabindex="0">Modo Simple</button>
+      <button type="button" id="tab-advanced" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-advanced" tabindex="-1">Panel Avanzado</button>
+    </div>
   </header>
 
   <main class="container">
-    <section class="card" aria-labelledby="heading-leagues">
-      <div class="section-head">
-        <h2 id="heading-leagues">Tablero por liga y Go-Live Gate</h2>
-        <div class="asof-control">
-          <label for="input-as-of-utc">Corte causal (<code>as_of_utc</code>)</label>
-          <input type="text" id="input-as-of-utc" name="as_of_utc" placeholder="2027-07-17T16:00:00.000000Z" autocomplete="off">
-          <button type="button" id="btn-apply-asof" class="btn-secondary">Aplicar corte</button>
+    <section id="panel-simple" class="view-panel" role="tabpanel" aria-labelledby="tab-simple">
+      <section class="card" aria-labelledby="heading-step-1">
+        <div class="step-head">
+          <span class="step-pill">Paso 1</span>
+          <h2 id="heading-step-1">Elige la liga y tu banca de practica (opcional)</h2>
         </div>
-      </div>
-      <nav id="league-selector" class="league-tabs" aria-label="Selector de liga"></nav>
-      <div id="league-board" aria-live="polite"></div>
+        <nav id="simple-league-selector" class="league-tabs" aria-label="Selector de liga en Modo Simple"></nav>
+        <div id="simple-readiness-note" class="note-box" aria-live="polite">Consultando estado de la liga...</div>
+        <div class="bankroll-panel">
+          <div class="bankroll-row">
+            <div class="field bankroll-input-field">
+              <label for="practice-bankroll">Banca de practica (opcional)</label>
+              <input type="text" id="practice-bankroll" name="practice_bankroll" inputmode="decimal" placeholder="1000" autocomplete="off">
+            </div>
+            <div class="field bankroll-currency-field">
+              <label for="practice-currency">Simbolo</label>
+              <select id="practice-currency" name="practice_currency">
+                <option value="$">$ (practica)</option>
+                <option value="€">€ (practica)</option>
+                <option value="u">u (practica)</option>
+              </select>
+            </div>
+            <button type="button" id="btn-clear-bankroll" class="btn-secondary">Limpiar</button>
+          </div>
+          <div id="practice-bankroll-error" class="field-error" aria-live="polite"></div>
+          <p class="muted bankroll-disclaimer">Solo visual en tu navegador. No se envia al servidor ni modifica el % de riesgo del sistema. Usa esta guia unicamente para simulacion (Paper Trading).</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="heading-step-2">
+        <div class="step-head">
+          <span class="step-pill">Paso 2</span>
+          <h2 id="heading-step-2">Analiza los partidos</h2>
+        </div>
+        <div class="simple-analyze-grid">
+          <div class="field">
+            <label for="simple-game-select">Partido programado</label>
+            <select id="simple-game-select" name="selected_game">
+              <option value="">Cargando partidos programados...</option>
+            </select>
+          </div>
+          <div class="simple-actions">
+            <button type="button" id="btn-simple-analyze-slate">Analizar jornada completa</button>
+            <button type="button" id="btn-simple-analyze-game" class="btn-secondary">Analizar partido seleccionado</button>
+          </div>
+        </div>
+        <details class="extra-options">
+          <summary>Opciones adicionales</summary>
+          <div class="extra-options-body">
+            <label class="check-label">
+              <input type="checkbox" id="simple-alternates" name="simple_alternates" checked>
+              Incluir lineas alternativas filtradas
+            </label>
+            <div class="field field-wide">
+              <label for="simple-news">Pegar noticias o parte de lesiones del partido (opcional)</label>
+              <textarea id="simple-news" name="simple_news" rows="2" placeholder="Sin bajas confirmadas antes del salto inicial."></textarea>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="heading-simple-results">
+        <h2 id="heading-simple-results">Resultados explicados</h2>
+        <div id="simple-analysis-results" aria-live="polite"></div>
+      </section>
     </section>
 
-    <section class="card" aria-labelledby="heading-analyzer">
-      <h2 id="heading-analyzer">Analizador de partidos y jornada</h2>
-      <form id="analyze-form" class="form-grid" novalidate>
-        <div class="field">
-          <label for="analyze-game-id">ID de partido (solo para analisis individual)</label>
-          <input type="text" id="analyze-game-id" name="game_id" placeholder="nba-web-1" autocomplete="off">
-        </div>
-        <div class="field field-wide">
-          <label for="analyze-news">Noticias / parte de lesiones (opcional)</label>
-          <textarea id="analyze-news" name="news_text" rows="2" placeholder="Sin bajas confirmadas antes del salto inicial."></textarea>
-        </div>
-        <div class="field field-checks">
-          <label class="check-label">
-            <input type="checkbox" id="analyze-alternates" name="include_alternates" checked>
-            Incluir lineas alternativas filtradas
-          </label>
-          <label class="check-label">
-            <input type="checkbox" id="analyze-override" name="manual_override">
-            <code>manual_override</code> (no rescata descartes matematicos)
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="button" id="btn-analyze-slate">Analizar jornada completa</button>
-          <button type="submit" id="btn-analyze-game" class="btn-secondary">Analizar partido</button>
-        </div>
-      </form>
-      <div id="analysis-results" aria-live="polite"></div>
-    </section>
+    <section id="panel-advanced" class="view-panel" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+      <section class="card" aria-labelledby="heading-system-caps">
+        <h2 id="heading-system-caps">Estado operativo y Hard Caps de APIs</h2>
+        <div id="system-status-bar" aria-live="polite"></div>
+      </section>
 
-    <section class="card" aria-labelledby="heading-gemini">
-      <h2 id="heading-gemini">Auditoria cualitativa manual (Gemini)</h2>
-      <p class="muted">Invocacion explicita sobre texto e imagen opcional (PNG, JPEG o WEBP, maximo 4 MiB). No altera cuotas, probabilidades ni snapshots historicos.</p>
-      <form id="gemini-form" class="form-grid" novalidate>
-        <div class="field">
-          <label for="gemini-game-id">game_id</label>
-          <input type="text" id="gemini-game-id" name="game_id" placeholder="nba-web-1" required>
+      <section class="card" aria-labelledby="heading-leagues">
+        <div class="section-head">
+          <h2 id="heading-leagues">Tablero por liga y Go-Live Gate</h2>
+          <div class="asof-control">
+            <label for="input-as-of-utc">Corte causal (<code>as_of_utc</code>)</label>
+            <input type="text" id="input-as-of-utc" name="as_of_utc" placeholder="2027-07-17T16:00:00.000000Z" autocomplete="off">
+            <button type="button" id="btn-apply-asof" class="btn-secondary">Aplicar corte</button>
+          </div>
         </div>
-        <div class="field">
-          <label for="gemini-home">Equipo local</label>
-          <input type="text" id="gemini-home" name="home_team" placeholder="Team NBA-T01" required>
-        </div>
-        <div class="field">
-          <label for="gemini-away">Equipo visitante</label>
-          <input type="text" id="gemini-away" name="away_team" placeholder="Team NBA-T02" required>
-        </div>
-        <div class="field">
-          <label for="gemini-tipoff">tipoff_utc (ISO UTC)</label>
-          <input type="text" id="gemini-tipoff" name="tipoff_utc" placeholder="2027-07-17T19:00:00.000000Z" required>
-        </div>
-        <div class="field">
-          <label for="gemini-signal-id">signal_id (opcional)</label>
-          <input type="number" id="gemini-signal-id" name="signal_id" min="1" step="1" placeholder="Opcional">
-        </div>
-        <div class="field">
-          <label for="gemini-image">Captura de alineacion/lesiones (opcional)</label>
-          <input type="file" id="gemini-image" name="image" accept="image/png,image/jpeg,image/webp">
-        </div>
-        <div class="field field-wide">
-          <label for="gemini-news">Reporte / noticias</label>
-          <textarea id="gemini-news" name="news_text" rows="2" placeholder="Parte medico oficial previo al salto inicial." required></textarea>
-        </div>
-        <div class="field field-checks">
-          <label class="check-label">
-            <input type="checkbox" id="gemini-math-passed" name="math_passed" checked>
-            <code>math_passed</code>
-          </label>
-          <label class="check-label">
-            <input type="checkbox" id="gemini-override" name="manual_override">
-            <code>manual_override</code> (requerido si <code>math_passed=false</code>)
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="submit" id="btn-run-gemini">Ejecutar auditoria Gemini</button>
-        </div>
-      </form>
-      <div id="gemini-image-preview" aria-live="polite"></div>
-      <div id="gemini-result" aria-live="polite"></div>
-    </section>
+        <nav id="league-selector" class="league-tabs" aria-label="Selector de liga"></nav>
+        <div id="league-board" aria-live="polite"></div>
+      </section>
 
-    <section class="card" aria-labelledby="heading-history">
-      <div class="section-head">
-        <h2 id="heading-history">Historial de Paper Trading (append-only)</h2>
-        <button type="button" id="btn-refresh-history" class="btn-secondary">Actualizar historial</button>
-      </div>
-      <form id="history-filter-form" class="filter-bar" novalidate>
-        <div class="field">
-          <label for="filter-status">Estado</label>
-          <select id="filter-status" name="status">
-            <option value="">Todos</option>
-            <option value="open">Abiertas</option>
-            <option value="settled">Liquidadas</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="filter-verdict">Veredicto</label>
-          <select id="filter-verdict" name="verdict">
-            <option value="">Todos</option>
-            <option value="APROBAR">APROBAR</option>
-            <option value="REVISION_MANUAL">REVISION_MANUAL</option>
-            <option value="DESCARTAR">DESCARTAR</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="filter-game-id">game_id</label>
-          <input type="text" id="filter-game-id" name="game_id" placeholder="Filtrar partido">
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="btn-secondary">Filtrar</button>
-        </div>
-      </form>
-      <div id="signals-history" aria-live="polite"></div>
-      <div id="snapshot-viewer" aria-live="polite"></div>
-
-      <div class="subcard settle-box">
-        <h3>Liquidacion unica de senal abierta</h3>
-        <p class="muted">Escritura unica de cierre/resultado (prohibido empate en baloncesto).</p>
-        <form id="settle-form" class="form-grid" novalidate>
+      <section class="card" aria-labelledby="heading-analyzer">
+        <h2 id="heading-analyzer">Analizador tecnico de partidos y jornada</h2>
+        <form id="analyze-form" class="form-grid" novalidate>
           <div class="field">
-            <label for="settle-signal-id">signal_id</label>
-            <input type="number" id="settle-signal-id" name="signal_id" min="1" step="1" required>
+            <label for="analyze-game-id">ID de partido (solo para analisis individual)</label>
+            <input type="text" id="analyze-game-id" name="game_id" placeholder="nba-web-1" autocomplete="off">
           </div>
-          <div class="field">
-            <label for="settle-home-score">Puntos local</label>
-            <input type="number" id="settle-home-score" name="home_score" min="0" max="300" step="1" required>
-          </div>
-          <div class="field">
-            <label for="settle-away-score">Puntos visitante</label>
-            <input type="number" id="settle-away-score" name="away_score" min="0" max="300" step="1" required>
-          </div>
-          <div class="field">
-            <label for="settle-at-utc">settled_at_utc (ISO UTC)</label>
-            <input type="text" id="settle-at-utc" name="settled_at_utc" placeholder="2027-07-17T22:30:00.000000Z" required>
-          </div>
-          <div class="form-actions">
-            <button type="submit" id="btn-settle">Liquidar senal</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <section class="card" aria-labelledby="heading-metrics">
-      <div class="section-head">
-        <h2 id="heading-metrics">Metricas aisladas y curva de calibracion</h2>
-        <button type="button" id="btn-refresh-metrics" class="btn-secondary">Actualizar metricas</button>
-      </div>
-      <div id="metrics-panel" aria-live="polite"></div>
-      <div class="subcard review-box">
-        <h3>Registro de revision humana de calibracion (append-only)</h3>
-        <form id="calibration-review-form" class="form-grid" novalidate>
           <div class="field field-wide">
-            <label for="review-note">Nota de revision</label>
-            <textarea id="review-note" name="reviewer_note" rows="2" maxlength="1000" placeholder="Curva de 10 bins y ECE revisados." required></textarea>
+            <label for="analyze-news">Noticias / parte de lesiones (opcional)</label>
+            <textarea id="analyze-news" name="news_text" rows="2" placeholder="Sin bajas confirmadas antes del salto inicial."></textarea>
           </div>
           <div class="field field-checks">
             <label class="check-label">
-              <input type="checkbox" id="review-approved" name="calibration_reviewed" checked>
-              <code>calibration_reviewed</code>
+              <input type="checkbox" id="analyze-alternates" name="include_alternates" checked>
+              Incluir lineas alternativas filtradas
+            </label>
+            <label class="check-label">
+              <input type="checkbox" id="analyze-override" name="manual_override">
+              <code>manual_override</code> (no rescata descartes matematicos)
             </label>
           </div>
-          <div class="field">
-            <label for="review-at-utc">reviewed_at_utc (ISO UTC)</label>
-            <input type="text" id="review-at-utc" name="reviewed_at_utc" placeholder="2027-07-17T16:00:00.000000Z" required>
-          </div>
           <div class="form-actions">
-            <button type="submit" id="btn-submit-review">Registrar revision</button>
+            <button type="button" id="btn-analyze-slate">Analizar jornada completa</button>
+            <button type="submit" id="btn-analyze-game" class="btn-secondary">Analizar partido</button>
           </div>
         </form>
-      </div>
+        <div id="analysis-results" aria-live="polite"></div>
+      </section>
+
+      <section class="card" id="section-gemini" aria-labelledby="heading-gemini">
+        <h2 id="heading-gemini">Auditoria cualitativa manual (Gemini)</h2>
+        <p class="muted">Invocacion explicita sobre texto e imagen opcional (PNG, JPEG o WEBP, maximo 4 MiB). No altera cuotas, probabilidades ni snapshots historicos.</p>
+        <form id="gemini-form" class="form-grid" novalidate>
+          <div class="field">
+            <label for="gemini-game-id">game_id</label>
+            <input type="text" id="gemini-game-id" name="game_id" placeholder="nba-web-1" required>
+          </div>
+          <div class="field">
+            <label for="gemini-home">Equipo local</label>
+            <input type="text" id="gemini-home" name="home_team" placeholder="Team NBA-T01" required>
+          </div>
+          <div class="field">
+            <label for="gemini-away">Equipo visitante</label>
+            <input type="text" id="gemini-away" name="away_team" placeholder="Team NBA-T02" required>
+          </div>
+          <div class="field">
+            <label for="gemini-tipoff">tipoff_utc (ISO UTC)</label>
+            <input type="text" id="gemini-tipoff" name="tipoff_utc" placeholder="2027-07-17T19:00:00.000000Z" required>
+          </div>
+          <div class="field">
+            <label for="gemini-signal-id">signal_id (opcional)</label>
+            <input type="number" id="gemini-signal-id" name="signal_id" min="1" step="1" placeholder="Opcional">
+          </div>
+          <div class="field">
+            <label for="gemini-image">Captura de alineacion/lesiones (opcional)</label>
+            <input type="file" id="gemini-image" name="image" accept="image/png,image/jpeg,image/webp">
+          </div>
+          <div class="field field-wide">
+            <label for="gemini-news">Reporte / noticias</label>
+            <textarea id="gemini-news" name="news_text" rows="2" placeholder="Parte medico oficial previo al salto inicial." required></textarea>
+          </div>
+          <div class="field field-checks">
+            <label class="check-label">
+              <input type="checkbox" id="gemini-math-passed" name="math_passed" checked>
+              <code>math_passed</code>
+            </label>
+            <label class="check-label">
+              <input type="checkbox" id="gemini-override" name="manual_override">
+              <code>manual_override</code> (requerido si <code>math_passed=false</code>)
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="btn-run-gemini">Ejecutar auditoria Gemini</button>
+          </div>
+        </form>
+        <div id="gemini-image-preview" aria-live="polite"></div>
+        <div id="gemini-result" aria-live="polite"></div>
+      </section>
+
+      <section class="card" aria-labelledby="heading-history">
+        <div class="section-head">
+          <h2 id="heading-history">Historial de Paper Trading (append-only)</h2>
+          <button type="button" id="btn-refresh-history" class="btn-secondary">Actualizar historial</button>
+        </div>
+        <form id="history-filter-form" class="filter-bar" novalidate>
+          <div class="field">
+            <label for="filter-status">Estado</label>
+            <select id="filter-status" name="status">
+              <option value="">Todos</option>
+              <option value="open">Abiertas</option>
+              <option value="settled">Liquidadas</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="filter-verdict">Veredicto</label>
+            <select id="filter-verdict" name="verdict">
+              <option value="">Todos</option>
+              <option value="APROBAR">APROBAR</option>
+              <option value="REVISION_MANUAL">REVISION_MANUAL</option>
+              <option value="DESCARTAR">DESCARTAR</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="filter-game-id">game_id</label>
+            <input type="text" id="filter-game-id" name="game_id" placeholder="Filtrar partido">
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn-secondary">Filtrar</button>
+          </div>
+        </form>
+        <div id="signals-history" aria-live="polite"></div>
+        <div id="snapshot-viewer" aria-live="polite"></div>
+
+        <div class="subcard settle-box">
+          <h3>Liquidacion unica de senal abierta</h3>
+          <p class="muted">Escritura unica de cierre/resultado (prohibido empate en baloncesto).</p>
+          <form id="settle-form" class="form-grid" novalidate>
+            <div class="field">
+              <label for="settle-signal-id">signal_id</label>
+              <input type="number" id="settle-signal-id" name="signal_id" min="1" step="1" required>
+            </div>
+            <div class="field">
+              <label for="settle-home-score">Puntos local</label>
+              <input type="number" id="settle-home-score" name="home_score" min="0" max="300" step="1" required>
+            </div>
+            <div class="field">
+              <label for="settle-away-score">Puntos visitante</label>
+              <input type="number" id="settle-away-score" name="away_score" min="0" max="300" step="1" required>
+            </div>
+            <div class="field">
+              <label for="settle-at-utc">settled_at_utc (ISO UTC)</label>
+              <input type="text" id="settle-at-utc" name="settled_at_utc" placeholder="2027-07-17T22:30:00.000000Z" required>
+            </div>
+            <div class="form-actions">
+              <button type="submit" id="btn-settle">Liquidar senal</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="heading-metrics">
+        <div class="section-head">
+          <h2 id="heading-metrics">Metricas aisladas y curva de calibracion</h2>
+          <button type="button" id="btn-refresh-metrics" class="btn-secondary">Actualizar metricas</button>
+        </div>
+        <div id="metrics-panel" aria-live="polite"></div>
+        <div class="subcard review-box">
+          <h3>Registro de revision humana de calibracion (append-only)</h3>
+          <form id="calibration-review-form" class="form-grid" novalidate>
+            <div class="field field-wide">
+              <label for="review-note">Nota de revision</label>
+              <textarea id="review-note" name="reviewer_note" rows="2" maxlength="1000" placeholder="Curva de 10 bins y ECE revisados." required></textarea>
+            </div>
+            <div class="field field-checks">
+              <label class="check-label">
+                <input type="checkbox" id="review-approved" name="calibration_reviewed" checked>
+                <code>calibration_reviewed</code>
+              </label>
+            </div>
+            <div class="field">
+              <label for="review-at-utc">reviewed_at_utc (ISO UTC)</label>
+              <input type="text" id="review-at-utc" name="reviewed_at_utc" placeholder="2027-07-17T16:00:00.000000Z" required>
+            </div>
+            <div class="form-actions">
+              <button type="submit" id="btn-submit-review">Registrar revision</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="heading-glossary">
+        <h2 id="heading-glossary">Glosario rapido de terminos</h2>
+        <p class="muted">Guia en lenguaje sencillo de las metricas y conceptos usados en este panel.</p>
+        <div id="glossary-panel"></div>
+      </section>
     </section>
   </main>
 

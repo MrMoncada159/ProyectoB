@@ -12,7 +12,14 @@ import {
   renderSignalsHistory,
   renderSystemStatusBar,
 } from "../../frontend/js/renderers.mjs";
-import { createInitialState, reduceState } from "../../frontend/js/state.mjs";
+import {
+  UI_PREFS_STORAGE_KEY,
+  clearUiPreferences,
+  createInitialState,
+  loadUiPreferences,
+  reduceState,
+  saveUiPreferences,
+} from "../../frontend/js/state.mjs";
 
 const XSS = `<script>alert("xss")</script><img src=x onerror=alert(1)>`;
 
@@ -361,5 +368,136 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     const errHtml = renderErrorBanner({ errorCode: "boom", message: XSS });
     assert.equal(errHtml.includes("boom"), true);
     assert.equal(errHtml.includes("<script>"), false);
+  });
+
+  it("handles localStorage preferences safely and preserves them on league switch (Spec 09 E12, E18)", () => {
+    const map = new Map();
+    const memStorage = {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, v),
+      removeItem: (k) => map.delete(k),
+    };
+    assert.deepEqual(loadUiPreferences(null), {
+      viewMode: "simple",
+      practiceBankrollInput: "",
+      practiceBankroll: null,
+      practiceCurrency: "$",
+    });
+    assert.equal(saveUiPreferences(null, { viewMode: "advanced" }), false);
+    assert.equal(clearUiPreferences(null), false);
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+      removeItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    assert.equal(loadUiPreferences(throwingStorage).viewMode, "simple");
+    assert.equal(saveUiPreferences(throwingStorage, { viewMode: "advanced" }), false);
+    assert.equal(clearUiPreferences(throwingStorage), false);
+
+    memStorage.setItem(UI_PREFS_STORAGE_KEY, "{not-json");
+    assert.equal(loadUiPreferences(memStorage).viewMode, "simple");
+    memStorage.setItem(UI_PREFS_STORAGE_KEY, "123");
+    assert.equal(loadUiPreferences(memStorage).practiceCurrency, "$");
+    memStorage.setItem(
+      UI_PREFS_STORAGE_KEY,
+      JSON.stringify({ viewMode: "advanced", practiceBankrollInput: "-50", practiceCurrency: "€" })
+    );
+    const badLoaded = loadUiPreferences(memStorage);
+    assert.equal(badLoaded.viewMode, "advanced");
+    assert.equal(badLoaded.practiceBankroll, null);
+    assert.equal(badLoaded.practiceCurrency, "€");
+
+    assert.equal(
+      saveUiPreferences(memStorage, {
+        viewMode: "advanced",
+        practiceBankrollInput: "1500,5",
+        practiceCurrency: "u",
+      }),
+      true
+    );
+    const goodLoaded = loadUiPreferences(memStorage);
+    assert.equal(goodLoaded.practiceBankroll, 1500.5);
+    assert.equal(goodLoaded.practiceCurrency, "u");
+    assert.equal(clearUiPreferences(memStorage), true);
+    assert.equal(map.has(UI_PREFS_STORAGE_KEY), false);
+
+    let state = createInitialState();
+    state = reduceState(state, { type: "HYDRATE_UI_PREFS", payload: goodLoaded });
+    state = reduceState(state, { type: "SET_VIEW_MODE", payload: "simple" });
+    state = reduceState(state, { type: "SET_PRACTICE_CURRENCY", payload: "€" });
+    state = reduceState(state, { type: "SET_PRACTICE_BANKROLL", payload: "1000" });
+    assert.equal(state.practiceBankroll, 1000);
+    state = reduceState(state, { type: "SET_PRACTICE_BANKROLL", payload: "bad" });
+    assert.equal(state.practiceBankroll, null);
+    assert.equal(typeof state.practiceBankrollError, "string");
+    state = reduceState(state, { type: "CLEAR_PRACTICE_BANKROLL" });
+    assert.equal(state.practiceBankrollInput, "");
+    assert.equal(state.practiceBankrollError, null);
+    state = reduceState(state, { type: "SET_PRACTICE_BANKROLL", payload: "500" });
+    state = reduceState(state, {
+      type: "SET_SCHEDULED_GAMES",
+      payload: [
+        { game_id: "g1", home_team_name: "Boston", away_team_name: "Lakers" },
+        { game_id: "g2", home_team_name: "Denver", away_team_name: "Miami" },
+      ],
+    });
+    assert.equal(state.selectedGameId, "g1");
+    state = reduceState(state, { type: "SET_SELECTED_GAME", payload: "g2" });
+    state = reduceState(state, {
+      type: "SET_SCHEDULED_GAMES",
+      payload: [{ game_id: "g2", home_team_name: "Denver", away_team_name: "Miami" }],
+    });
+    assert.equal(state.selectedGameId, "g2");
+    state = reduceState(state, { type: "SET_SCHEDULED_GAMES", payload: [] });
+    assert.equal(state.selectedGameId, "");
+
+    const withNames = renderAnalysisPanel(
+      {
+        game_id: "g1",
+        model_version: "v1",
+        critical_data_complete: true,
+        signals: [
+          {
+            signal_id: 5,
+            game_id: "g1",
+            tipoff_utc: "2027-07-17T19:00:00.000000Z",
+            market: "spread",
+            is_alternate: false,
+            selection: "home",
+            line: -3.5,
+            bookmaker_key: "pinnacle",
+            decimal_odds: 1.95,
+            model_prob: 0.55,
+            fair_odds: 1.82,
+            ev_pct: 7.2,
+            recommended_stake_pct: 1.0,
+            stake_pct: 1.0,
+            breakers: [],
+            verdict: "APROBAR",
+          },
+        ],
+      },
+      { gamesById: { g1: { home_team_name: "Boston", away_team_name: "Lakers" } } }
+    );
+    assert.equal(withNames.includes("Boston vs Lakers"), true);
+
+    state = reduceState(state, {
+      type: "SET_SCHEDULED_GAMES",
+      payload: [{ game_id: "nba-1", home_team_name: "BOS", away_team_name: "LAL" }],
+    });
+    const switched = reduceState(state, { type: "SELECT_LEAGUE", payload: "ncaab" });
+    assert.equal(switched.scheduledGames.length, 0);
+    assert.equal(Object.keys(switched.gamesById).length, 0);
+    assert.equal(switched.selectedGameId, "");
+    assert.equal(switched.practiceBankroll, 500);
+    assert.equal(switched.practiceCurrency, "€");
+    assert.equal(switched.viewMode, "simple");
   });
 });

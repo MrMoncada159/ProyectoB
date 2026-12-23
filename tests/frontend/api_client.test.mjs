@@ -18,7 +18,7 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     assert.throws(() => createApiClient(null));
   });
 
-  it("calls all 11 /api/v1 endpoints strictly with GET or POST relative paths", async () => {
+  it("calls all 12 /api/v1 endpoints strictly with GET or POST relative paths", async () => {
     const calls = [];
     const mockFetch = async (url, options) => {
       calls.push({ url, method: options.method, body: options.body, headers: options.headers });
@@ -54,8 +54,10 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
       reviewer_note: "Checked",
       reviewed_at_utc: "2027-07-17T16:00:00Z",
     });
+    await api.listScheduledGames("nba", "2027-07-17T16:00:00Z");
+    await api.listScheduledGames("euroleague");
 
-    assert.equal(calls.length, 11);
+    assert.equal(calls.length, 13);
     for (const call of calls) {
       assert.equal(call.url.startsWith("/api/v1/"), true);
       assert.equal(call.method === "GET" || call.method === "POST", true);
@@ -73,6 +75,8 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     assert.equal(calls[8].url, "/api/v1/leagues/nba/signals/7/settle");
     assert.equal(calls[9].url.includes("/api/v1/leagues/nba/metrics?"), true);
     assert.equal(calls[10].url, "/api/v1/leagues/nba/calibration-review");
+    assert.equal(calls[11].url.includes("/api/v1/leagues/nba/games?as_of_utc="), true);
+    assert.equal(calls[12].url, "/api/v1/leagues/euroleague/games");
   });
 
   it("parses JSON ErrorResponse, detail fallback, and non-JSON error responses (E09, E10)", async () => {

@@ -1,10 +1,21 @@
 /**
- * Thin browser DOM bootstrap wiring user interactions to api_client and pure renderers.
+ * Thin browser DOM bootstrap wiring user interactions to api_client, localStorage
+ * preferences, accessible tabs, and pure renderers.
  * Contains zero quantitative calculations and zero direct external network calls.
  */
 
 import { createApiClient } from "./api_client.mjs";
-import { isValidIsoUtc, validateImageFile } from "./guards.mjs";
+import {
+  renderGlobalStatusBanner,
+  renderGlossaryAccordion,
+  renderSimpleSignalCards,
+} from "./explainers.mjs";
+import { formatLeagueLabel, formatUtcTimestamp } from "./formatters.mjs";
+import {
+  evaluateSafeReadiness,
+  isValidIsoUtc,
+  validateImageFile,
+} from "./guards.mjs";
 import {
   renderAnalysisPanel,
   renderErrorBanner,
@@ -16,7 +27,13 @@ import {
   renderSignalsHistory,
   renderSystemStatusBar,
 } from "./renderers.mjs";
-import { createInitialState, reduceState } from "./state.mjs";
+import {
+  clearUiPreferences,
+  createInitialState,
+  loadUiPreferences,
+  reduceState,
+  saveUiPreferences,
+} from "./state.mjs";
 
 function byId(doc, id) {
   return doc.getElementById(id);
@@ -29,24 +46,157 @@ function setHtml(doc, id, html) {
   }
 }
 
+function getStorageSafe(win) {
+  try {
+    return win && win.localStorage ? win.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function syncGameSelect(doc, scheduledGames, selectedGameId) {
+  const select = byId(doc, "simple-game-select");
+  if (!select) {
+    return;
+  }
+  while (select.firstChild) {
+    select.removeChild(select.firstChild);
+  }
+  if (!Array.isArray(scheduledGames) || scheduledGames.length === 0) {
+    const emptyOpt = doc.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = "Sin partidos programados disponibles";
+    select.appendChild(emptyOpt);
+    select.disabled = true;
+    return;
+  }
+  select.disabled = false;
+  for (const game of scheduledGames) {
+    const opt = doc.createElement("option");
+    opt.value = String(game.game_id ?? "");
+    const home = game.home_team_name || game.home_team_id || "Local";
+    const away = game.away_team_name || game.away_team_id || "Visitante";
+    const when = formatUtcTimestamp(game.tipoff_utc);
+    opt.textContent = `${home} vs ${away} · ${when}`;
+    select.appendChild(opt);
+  }
+  if (selectedGameId) {
+    select.value = selectedGameId;
+  }
+}
+
+function syncViewTabs(doc, viewMode) {
+  const isAdvanced = viewMode === "advanced";
+  const tabSimple = byId(doc, "tab-simple");
+  const tabAdvanced = byId(doc, "tab-advanced");
+  const panelSimple = byId(doc, "panel-simple");
+  const panelAdvanced = byId(doc, "panel-advanced");
+
+  if (tabSimple) {
+    tabSimple.classList.toggle("is-active", !isAdvanced);
+    tabSimple.setAttribute("aria-selected", isAdvanced ? "false" : "true");
+    tabSimple.setAttribute("tabindex", isAdvanced ? "-1" : "0");
+  }
+  if (tabAdvanced) {
+    tabAdvanced.classList.toggle("is-active", isAdvanced);
+    tabAdvanced.setAttribute("aria-selected", isAdvanced ? "true" : "false");
+    tabAdvanced.setAttribute("tabindex", isAdvanced ? "0" : "-1");
+  }
+  if (panelSimple) {
+    panelSimple.hidden = isAdvanced;
+  }
+  if (panelAdvanced) {
+    panelAdvanced.hidden = !isAdvanced;
+  }
+}
+
 export function initApp(doc = globalThis.document, win = globalThis.window, apiClient = null) {
   const client = apiClient ?? createApiClient(win.fetch.bind(win));
-  let state = createInitialState();
+  const storage = getStorageSafe(win);
+  let state = reduceState(createInitialState(), {
+    type: "HYDRATE_UI_PREFS",
+    payload: loadUiPreferences(storage),
+  });
+
+  function persistPrefs() {
+    saveUiPreferences(storage, {
+      viewMode: state.viewMode,
+      practiceBankrollInput: state.practiceBankroll !== null ? state.practiceBankrollInput : "",
+      practiceCurrency: state.practiceCurrency,
+    });
+  }
+
+  function renderReadinessNote() {
+    const note = byId(doc, "simple-readiness-note");
+    if (!note) {
+      return;
+    }
+    const label = formatLeagueLabel(state.activeLeagueId);
+    if (!state.leagueStatus || !state.leagueStatus.go_live_gate) {
+      note.textContent = `Consultando estado de ${label}...`;
+      return;
+    }
+    const safeGate = evaluateSafeReadiness(state.leagueStatus.go_live_gate);
+    if (safeGate.status === "LISTA_PARA_OPERAR") {
+      note.textContent = `${label}: LISTA_PARA_OPERAR — Cumple las 4 condiciones del Go-Live Gate.`;
+    } else {
+      note.textContent = `${label}: EN_PRUEBAS (Paper Trading / simulacion). No apostar dinero real.`;
+    }
+  }
 
   function render() {
+    syncViewTabs(doc, state.viewMode);
     setHtml(doc, "global-error", renderErrorBanner(state.globalError));
+    setHtml(
+      doc,
+      "global-status-banner",
+      renderGlobalStatusBanner(state.systemStatus, state.leagueStatus, state.leagueWarnings)
+    );
     setHtml(
       doc,
       "system-status-bar",
       renderSystemStatusBar(state.systemStatus, state.leagueWarnings)
     );
+    const leagueTabsHtml = renderLeagueSelector(state.leagues, state.activeLeagueId);
+    setHtml(doc, "simple-league-selector", leagueTabsHtml);
+    setHtml(doc, "league-selector", leagueTabsHtml);
+    renderReadinessNote();
+
+    const bankrollInput = byId(doc, "practice-bankroll");
+    if (bankrollInput && bankrollInput.value !== state.practiceBankrollInput) {
+      bankrollInput.value = state.practiceBankrollInput;
+    }
+    const currencySelect = byId(doc, "practice-currency");
+    if (currencySelect && currencySelect.value !== state.practiceCurrency) {
+      currencySelect.value = state.practiceCurrency;
+    }
+    const bankrollErr = byId(doc, "practice-bankroll-error");
+    if (bankrollErr) {
+      bankrollErr.textContent = state.practiceBankrollError ?? "";
+    }
+
+    syncGameSelect(doc, state.scheduledGames, state.selectedGameId);
+
+    const safeGate = state.leagueStatus?.go_live_gate
+      ? evaluateSafeReadiness(state.leagueStatus.go_live_gate)
+      : { status: "EN_PRUEBAS", inconsistent: false };
+
     setHtml(
       doc,
-      "league-selector",
-      renderLeagueSelector(state.leagues, state.activeLeagueId)
+      "simple-analysis-results",
+      renderSimpleSignalCards(state.lastAnalysis, {
+        gamesById: state.gamesById,
+        bankroll: state.practiceBankroll,
+        currency: state.practiceCurrency,
+        readinessStatus: safeGate.status,
+      })
     );
     setHtml(doc, "league-board", renderLeagueBoardAndGate(state.leagueStatus));
-    setHtml(doc, "analysis-results", renderAnalysisPanel(state.lastAnalysis));
+    setHtml(
+      doc,
+      "analysis-results",
+      renderAnalysisPanel(state.lastAnalysis, { gamesById: state.gamesById })
+    );
     setHtml(doc, "gemini-result", renderManualGeminiResult(state.lastManualAudit));
     setHtml(doc, "signals-history", renderSignalsHistory(state.signalsResponse));
     setHtml(doc, "snapshot-viewer", renderImmutableSnapshot(state.selectedSignal));
@@ -65,6 +215,15 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
   function dispatch(action) {
     state = reduceState(state, action);
     render();
+  }
+
+  function switchView(nextMode, focusTab = false) {
+    dispatch({ type: "SET_VIEW_MODE", payload: nextMode });
+    persistPrefs();
+    if (focusTab) {
+      const targetId = nextMode === "advanced" ? "tab-advanced" : "tab-simple";
+      byId(doc, targetId)?.focus?.();
+    }
   }
 
   function readAsOfUtc() {
@@ -102,14 +261,22 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       return;
     }
     const lid = state.activeLeagueId;
-    const [leagueStatus, signals, metrics] = await Promise.all([
+    const [leagueStatus, signals, metrics, scheduledResp] = await Promise.all([
       client.getLeagueStatus(lid, asOf),
       client.listSignals(lid, currentHistoryFilters()),
       client.getMetrics(lid, asOf),
+      client.listScheduledGames(lid, asOf),
     ]);
+    if (state.activeLeagueId !== lid) {
+      return;
+    }
     dispatch({ type: "SET_LEAGUE_STATUS", payload: leagueStatus });
     dispatch({ type: "SET_SIGNALS", payload: signals });
     dispatch({ type: "SET_METRICS", payload: metrics });
+    dispatch({
+      type: "SET_SCHEDULED_GAMES",
+      payload: scheduledResp && Array.isArray(scheduledResp.games) ? scheduledResp.games : [],
+    });
   }
 
   async function runSafe(task) {
@@ -138,6 +305,105 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     });
   }
 
+  function bindLeagueClick(containerId) {
+    byId(doc, containerId)?.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-league-id]");
+      if (!target) {
+        return;
+      }
+      const nextLeague = target.getAttribute("data-league-id");
+      if (!nextLeague || nextLeague === state.activeLeagueId) {
+        return;
+      }
+      dispatch({ type: "SELECT_LEAGUE", payload: nextLeague });
+      void runSafe(refreshLeagueSlices);
+    });
+  }
+
+  bindLeagueClick("simple-league-selector");
+  bindLeagueClick("league-selector");
+
+  byId(doc, "tab-simple")?.addEventListener("click", () => switchView("simple"));
+  byId(doc, "tab-advanced")?.addEventListener("click", () => switchView("advanced"));
+
+  for (const tabId of ["tab-simple", "tab-advanced"]) {
+    byId(doc, tabId)?.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        const next = state.viewMode === "simple" ? "advanced" : "simple";
+        switchView(next, true);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        switchView("simple", true);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        switchView("advanced", true);
+      }
+    });
+  }
+
+  byId(doc, "practice-bankroll")?.addEventListener("input", (event) => {
+    dispatch({ type: "SET_PRACTICE_BANKROLL", payload: event.target.value });
+    persistPrefs();
+  });
+
+  byId(doc, "practice-currency")?.addEventListener("change", (event) => {
+    dispatch({ type: "SET_PRACTICE_CURRENCY", payload: event.target.value });
+    persistPrefs();
+  });
+
+  byId(doc, "btn-clear-bankroll")?.addEventListener("click", () => {
+    dispatch({ type: "CLEAR_PRACTICE_BANKROLL" });
+    clearUiPreferences(storage);
+    saveUiPreferences(storage, {
+      viewMode: state.viewMode,
+      practiceBankrollInput: "",
+      practiceCurrency: state.practiceCurrency,
+    });
+  });
+
+  byId(doc, "simple-game-select")?.addEventListener("change", (event) => {
+    dispatch({ type: "SET_SELECTED_GAME", payload: event.target.value });
+  });
+
+  byId(doc, "btn-simple-analyze-slate")?.addEventListener("click", () => {
+    void runSafe(async () => {
+      const payload = {
+        as_of_utc: readAsOfUtc(),
+        include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
+        manual_override: false,
+      };
+      const result = await client.analyzeSlate(state.activeLeagueId, payload);
+      dispatch({ type: "SET_ANALYSIS", payload: result });
+      await refreshSystem();
+      await refreshLeagueSlices();
+    });
+  });
+
+  byId(doc, "btn-simple-analyze-game")?.addEventListener("click", () => {
+    void runSafe(async () => {
+      const gameId = state.selectedGameId || byId(doc, "simple-game-select")?.value || "";
+      if (!gameId) {
+        throw {
+          errorCode: "validation_error",
+          message: "No hay partido programado seleccionado para analizar.",
+        };
+      }
+      const newsRaw = byId(doc, "simple-news")?.value.trim() ?? "";
+      const payload = {
+        game_id: gameId,
+        as_of_utc: readAsOfUtc(),
+        include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
+        news_text: newsRaw || null,
+        manual_override: false,
+      };
+      const result = await client.analyzeGame(state.activeLeagueId, payload);
+      dispatch({ type: "SET_ANALYSIS", payload: result });
+      await refreshSystem();
+      await refreshLeagueSlices();
+    });
+  });
+
   byId(doc, "btn-refresh-system")?.addEventListener("click", () => {
     void runSafe(refreshSystem);
   });
@@ -151,19 +417,6 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       dispatch({ type: "SET_AS_OF_UTC", payload: next });
       await refreshLeagueSlices();
     });
-  });
-
-  byId(doc, "league-selector")?.addEventListener("click", (event) => {
-    const target = event.target.closest("[data-league-id]");
-    if (!target) {
-      return;
-    }
-    const nextLeague = target.getAttribute("data-league-id");
-    if (!nextLeague || nextLeague === state.activeLeagueId) {
-      return;
-    }
-    dispatch({ type: "SELECT_LEAGUE", payload: nextLeague });
-    void runSafe(refreshLeagueSlices);
   });
 
   byId(doc, "btn-analyze-slate")?.addEventListener("click", () => {
@@ -302,15 +555,27 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         void runSafe(async () => {
           const sig = await client.getSignal(state.activeLeagueId, Number(sigId));
           dispatch({ type: "SET_SELECTED_SIGNAL", payload: sig });
+          switchView("advanced");
+          byId(doc, "snapshot-viewer")?.scrollIntoView?.({ behavior: "smooth" });
         });
       }
     } else if (action === "prefill-gemini") {
+      const gameId = btn.getAttribute("data-game-id") ?? "";
+      const gameInfo = Object.hasOwn(state.gamesById, gameId) ? state.gamesById[gameId] : null;
       const gameIdInput = byId(doc, "gemini-game-id");
+      const homeInput = byId(doc, "gemini-home");
+      const awayInput = byId(doc, "gemini-away");
       const tipInput = byId(doc, "gemini-tipoff");
       const sigInput = byId(doc, "gemini-signal-id");
       const mathInput = byId(doc, "gemini-math-passed");
       if (gameIdInput) {
-        gameIdInput.value = btn.getAttribute("data-game-id") ?? "";
+        gameIdInput.value = gameId;
+      }
+      if (homeInput && gameInfo && typeof gameInfo.home_team_name === "string") {
+        homeInput.value = gameInfo.home_team_name;
+      }
+      if (awayInput && gameInfo && typeof gameInfo.away_team_name === "string") {
+        awayInput.value = gameInfo.away_team_name;
       }
       if (tipInput) {
         tipInput.value = btn.getAttribute("data-tipoff") ?? "";
@@ -321,6 +586,8 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       if (mathInput) {
         mathInput.checked = btn.getAttribute("data-math-passed") === "true";
       }
+      switchView("advanced");
+      byId(doc, "section-gemini")?.scrollIntoView?.({ behavior: "smooth" });
     } else if (action === "prefill-settle") {
       const sigInput = byId(doc, "settle-signal-id");
       if (sigInput) {
@@ -329,6 +596,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     }
   });
 
+  setHtml(doc, "glossary-panel", renderGlossaryAccordion());
   render();
   void bootstrap();
   return { getState: () => state, bootstrap };

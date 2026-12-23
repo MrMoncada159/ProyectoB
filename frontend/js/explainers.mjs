@@ -1,0 +1,765 @@
+/**
+ * Pure beginner-friendly explainers, human bet translation, practice bankroll display,
+ * compact global status banner, and glossary accordion for Spec 09 (progressive disclosure).
+ * Zero DOM dependencies, zero network access, zero mutable input elements.
+ */
+
+import {
+  formatBreaker,
+  formatLeagueLabel,
+  formatLine,
+  formatNumber,
+  formatOdds,
+  formatPercent,
+  formatRawPercent,
+  formatSignedPercent,
+  formatUtcTimestamp,
+} from "./formatters.mjs";
+import {
+  escapeHtml,
+  evaluateSafeReadiness,
+  sanitizePracticeCurrency,
+  sanitizeSafeVerdict,
+} from "./guards.mjs";
+
+const STALE_OR_BLOCK_RE = /(stale|hard cap|cap reached|cache|blocked|bloquead|expirad)/i;
+
+const VERDICT_SUBTITLES = Object.freeze({
+  APROBAR: "Pasa filtros matematicos y revision cualitativa",
+  REVISION_MANUAL: "Requiere revisar noticias/contexto antes de decidir",
+  DESCARTAR: "No cumple los criterios de valor o seguridad",
+});
+
+const GLOSSARY_ENTRIES = Object.freeze([
+  {
+    term: "EV% (Valor Esperado)",
+    body: "Ventaja promedio que se espera ganar o perder por cada 100 unidades apostadas a largo plazo. Un EV% positivo indica que la cuota paga mas de lo que sugiere la probabilidad estimada.",
+  },
+  {
+    term: "Criterio de Kelly (0.25x con topes)",
+    body: "Formula que ajusta el tamano sugerido segun el tamano de la ventaja. El sistema usa Kelly fraccional conservador (0.25x), con tope duro de 2% por jugada y 6% acumulado por dia UTC.",
+  },
+  {
+    term: "CLV (Closing Line Value)",
+    body: "Comparacion entre la cuota que tomaste y la cuota justa justo antes del inicio del partido. Batir consistentemente la linea de cierre (CLV > 0%) es la senal mas confiable de ventaja real.",
+  },
+  {
+    term: "Log-Loss (Perdida Logaritmica)",
+    body: "Metrica que premia probabilidades bien calibradas y castiga predicciones seguras equivocadas. Un Log-Loss mas bajo significa mejores probabilidades que la referencia del mercado.",
+  },
+  {
+    term: "Calibracion y ECE",
+    body: "Mide si cuando el modelo dice 60% de probabilidad, realmente se acierta alrededor del 60% de las veces. El ECE resume el error promedio entre los 10 grupos (bins): mientras mas cerca de 0, mejor.",
+  },
+  {
+    term: "Handicap / Spread (.5, .0, .25 / .75)",
+    body: "Ventaja o desventaja ficticia de puntos aplicada a un equipo. Con .5 no hay empate posible; con .0 puede devolverse el monto (Push); con .25 o .75 la jugada se divide en dos medias apuestas.",
+  },
+  {
+    term: "Over / Under (Total de puntos)",
+    body: "Apuesta sobre si la suma de puntos entre ambos equipos superara (Over / Mas de) o quedara por debajo (Under / Menos de) de la linea indicada, con las mismas reglas para .5, .0 y .25/.75.",
+  },
+  {
+    term: "Cuota justa (Fair Odds) y margen (Vig)",
+    body: "La cuota justa es el pago minimo para empatar segun una probabilidad limpia (1 / probabilidad). Las casas incluyen un margen (vig) que reduce las cuotas reales frente a la cuota justa.",
+  },
+  {
+    term: "Go-Live Gate y Paper Trading (EN_PRUEBAS vs LISTA_PARA_OPERAR)",
+    body: "Periodo obligatorio de simulacion sin dinero real. Una liga solo pasa a LISTA_PARA_OPERAR cuando cumple simultaneamente >= 200 senales cerradas, CLV medio > 0%, mejor Log-Loss que el mercado y revision humana.",
+  },
+]);
+
+function isFiniteNum(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function normalizeZero(value) {
+  return value === 0 ? 0 : value;
+}
+
+function formatMoneyAmount(amount, currency) {
+  const clean = normalizeZero(amount).toFixed(2);
+  if (currency === "u") {
+    return `${clean} u (practica)`;
+  }
+  return `${currency}${clean} (practica)`;
+}
+
+function parseJsonSafe(raw) {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: false, value: null, corrupt: false };
+  }
+  if (typeof raw === "object") {
+    return { ok: true, value: raw, corrupt: false };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, value: null, corrupt: true };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return { ok: true, value: parsed, corrupt: false };
+    }
+    return { ok: false, value: null, corrupt: true };
+  } catch {
+    return { ok: false, value: null, corrupt: true };
+  }
+}
+
+function formatQuarterPart(value, market) {
+  const clean = normalizeZero(value);
+  const absScaled = Math.round(Math.abs(clean) * 100);
+  const decimals = absScaled % 100 === 0 ? 1 : absScaled % 50 === 0 ? 1 : 2;
+  const text = clean.toFixed(decimals);
+  if (market === "spread" && clean > 0) {
+    return `+${text}`;
+  }
+  return text;
+}
+
+/**
+ * Compute purely visual practice bankroll stake amount.
+ * Never returns positive effectivePct or amount unless verdict === "APROBAR".
+ */
+export function calculatePracticeStakeAmount({
+  verdict,
+  stakePct,
+  bankroll = null,
+  currency = "$",
+  recommendedStakePct = null,
+}) {
+  const safe = sanitizeSafeVerdict(verdict);
+  const sym = sanitizePracticeCurrency(currency);
+  const rawStake = isFiniteNum(stakePct) && stakePct > 0 ? stakePct : 0;
+  const validBankroll = isFiniteNum(bankroll) && bankroll > 0 ? bankroll : null;
+  const recPct =
+    isFiniteNum(recommendedStakePct) && recommendedStakePct > 0
+      ? recommendedStakePct
+      : null;
+
+  if (safe.verdict === "DESCARTAR") {
+    return {
+      showAmount: false,
+      effectivePct: 0,
+      amount: null,
+      label: "0.00% — No apostar",
+      note: null,
+    };
+  }
+  if (safe.verdict !== "APROBAR") {
+    const note =
+      recPct !== null
+        ? `Calculo matematico previo: ${formatRawPercent(recPct, 2)}, bloqueado hasta revision`
+        : null;
+    return {
+      showAmount: false,
+      effectivePct: 0,
+      amount: null,
+      label:
+        validBankroll !== null
+          ? `0.00% efectivo (${formatMoneyAmount(0, sym)} — pendiente de revision)`
+          : "0.00% efectivo (pendiente de revision)",
+      note,
+    };
+  }
+  if (rawStake <= 0) {
+    return {
+      showAmount: false,
+      effectivePct: 0,
+      amount: null,
+      label: "0.00% de la banca",
+      note: null,
+    };
+  }
+  if (validBankroll !== null) {
+    const amount = Number(((validBankroll * rawStake) / 100).toFixed(2));
+    return {
+      showAmount: true,
+      effectivePct: rawStake,
+      amount,
+      label: `${formatRawPercent(rawStake, 2)} de la banca · ${formatMoneyAmount(amount, sym)}`,
+      note: null,
+    };
+  }
+  return {
+    showAmount: false,
+    effectivePct: rawStake,
+    amount: null,
+    label: `${formatRawPercent(rawStake, 2)} de la banca`,
+    note: null,
+  };
+}
+
+/**
+ * Deterministically translate spread/total lines into plain Spanish aligned with Spec 01.
+ */
+export function translateBetHuman({
+  market,
+  selection,
+  line,
+  homeTeam = "",
+  awayTeam = "",
+  isAlternate = false,
+}) {
+  const alt = Boolean(isAlternate);
+  if (!isFiniteNum(line)) {
+    return {
+      title: "Linea no disponible",
+      explanation: "El snapshot no contiene una linea numerica valida.",
+      isQuarterLine: false,
+      isIntegerLine: false,
+      isAlternate: alt,
+    };
+  }
+  const cleanLine = normalizeZero(line);
+  const absScaled = Math.round(Math.abs(cleanLine) * 100);
+  const rem100 = absScaled % 100;
+  const isQuarterLine = rem100 === 25 || rem100 === 75;
+  const isIntegerLine = rem100 === 0;
+  const formattedLine = formatLine(cleanLine, market);
+
+  if (market === "spread") {
+    const teamName =
+      selection === "away"
+        ? (typeof awayTeam === "string" && awayTeam.trim() ? awayTeam.trim() : "Equipo visitante")
+        : (typeof homeTeam === "string" && homeTeam.trim() ? homeTeam.trim() : "Equipo local");
+    const title = `${teamName} ${formattedLine}`;
+    if (isQuarterLine) {
+      const low = formatQuarterPart(cleanLine - 0.25, "spread");
+      const high = formatQuarterPart(cleanLine + 0.25, "spread");
+      return {
+        title,
+        explanation: `Linea partida en dos medias apuestas: ${low} y ${high} (la mitad puede devolverse o cobrarse).`,
+        isQuarterLine: true,
+        isIntegerLine: false,
+        isAlternate: alt,
+      };
+    }
+    if (cleanLine === 0) {
+      return {
+        title,
+        explanation: `${teamName} 0.0 (gana si vence el partido; si empata en el marcador, se devuelve).`,
+        isQuarterLine: false,
+        isIntegerLine: true,
+        isAlternate: alt,
+      };
+    }
+    const absInt = Math.floor(Math.abs(cleanLine));
+    if (isIntegerLine) {
+      if (cleanLine < 0) {
+        return {
+          title,
+          explanation: `${teamName} ${formattedLine} (gana por ${absInt + 1} o mas; si gana por exactamente ${absInt}, se devuelve).`,
+          isQuarterLine: false,
+          isIntegerLine: true,
+          isAlternate: alt,
+        };
+      }
+      return {
+        title,
+        explanation: `${teamName} ${formattedLine} (gana o pierde por menos de ${absInt}; si pierde por exactamente ${absInt}, se devuelve).`,
+        isQuarterLine: false,
+        isIntegerLine: true,
+        isAlternate: alt,
+      };
+    }
+    if (cleanLine < 0) {
+      return {
+        title,
+        explanation: `${teamName} ${formattedLine} (debe ganar por ${absInt + 1} puntos o mas).`,
+        isQuarterLine: false,
+        isIntegerLine: false,
+        isAlternate: alt,
+      };
+    }
+    return {
+      title,
+      explanation: `${teamName} ${formattedLine} (gana o pierde por hasta ${absInt} puntos).`,
+      isQuarterLine: false,
+      isIntegerLine: false,
+      isAlternate: alt,
+    };
+  }
+
+  const isUnder = selection === "under";
+  const prefix = isUnder ? "Menos de" : "Mas de";
+  const tag = isUnder ? "Under" : "Over";
+  const title = `${prefix} ${formattedLine} puntos (${tag})`;
+  if (isQuarterLine) {
+    const low = formatQuarterPart(cleanLine - 0.25, "total");
+    const high = formatQuarterPart(cleanLine + 0.25, "total");
+    return {
+      title,
+      explanation: `${prefix} ${formattedLine} puntos (partida en dos medias apuestas: ${low} y ${high}).`,
+      isQuarterLine: true,
+      isIntegerLine: false,
+      isAlternate: alt,
+    };
+  }
+  if (isIntegerLine) {
+    const whole = Math.round(cleanLine);
+    return {
+      title,
+      explanation: `${prefix} ${formattedLine} puntos (si suman exactamente ${whole}, se devuelve).`,
+      isQuarterLine: false,
+      isIntegerLine: true,
+      isAlternate: alt,
+    };
+  }
+  const floorVal = Math.floor(cleanLine);
+  const explanation = isUnder
+    ? `Menos de ${formattedLine} puntos entre ambos equipos (maximo ${floorVal} puntos).`
+    : `Mas de ${formattedLine} puntos entre ambos equipos (minimo ${floorVal + 1} puntos).`;
+  return {
+    title,
+    explanation,
+    isQuarterLine: false,
+    isIntegerLine: false,
+    isAlternate: alt,
+  };
+}
+
+/**
+ * Return one deterministic plain-Spanish reason sentence ordered by priority (Spec 09 §5.2.4).
+ */
+export function summarizeSignalReason(signal) {
+  if (!signal || typeof signal !== "object") {
+    return "Evaluacion conservadora: revisa el detalle tecnico y las alertas antes de tomar decisiones.";
+  }
+  const breakers = Array.isArray(signal.breakers) ? signal.breakers : [];
+  if (breakers.includes("missing_critical_data")) {
+    return "Faltan datos historicos suficientes para evaluar este partido con seguridad.";
+  }
+  if (breakers.includes("daily_exposure_exhausted")) {
+    return "Se alcanzo el tope maximo diario de exposicion (6%) para esta liga.";
+  }
+  if (breakers.includes("drawdown_limit")) {
+    return "Se activo el freno de seguridad por caida acumulada (drawdown).";
+  }
+  if (breakers.includes("sigma_above_max")) {
+    return "La incertidumbre proyectada (varianza) supera el limite permitido para esta liga.";
+  }
+  const geminiParsed = parseJsonSafe(signal.gemini_json);
+  const geminiPayload = geminiParsed.ok ? geminiParsed.value : null;
+  const flag =
+    geminiPayload && typeof geminiPayload.qualitative_flag === "string"
+      ? geminiPayload.qualitative_flag.toLowerCase()
+      : "";
+  if (flag === "block") {
+    return "La revision cualitativa (Gemini) detecto una senal de alerta que bloquea la jugada.";
+  }
+  if (flag === "caution") {
+    return "La revision cualitativa (Gemini) pide cautela; revisa lesiones o contexto antes de decidir.";
+  }
+  const safe = sanitizeSafeVerdict(signal.verdict);
+  const hasGemini = geminiPayload !== null;
+  const mathPassed =
+    breakers.length === 0 &&
+    isFiniteNum(signal.recommended_stake_pct) &&
+    signal.recommended_stake_pct > 0;
+  if (safe.verdict === "REVISION_MANUAL" && !hasGemini && mathPassed) {
+    return "Los numeros son favorables, pero falta completar la auditoria de noticias/lesiones.";
+  }
+  if (breakers.includes("ev_below_min")) {
+    return "La cuota ofrecida no paga suficiente ventaja matematica (EV% bajo el minimo exigido).";
+  }
+  if (safe.verdict === "APROBAR") {
+    return "Ventaja matematica positiva (EV% sobre el minimo) y sin alertas en la auditoria de contexto.";
+  }
+  return "Evaluacion conservadora: revisa el detalle tecnico y las alertas antes de tomar decisiones.";
+}
+
+function summarizeTeamFeatures(teamSnap) {
+  if (!teamSnap || typeof teamSnap !== "object") {
+    return null;
+  }
+  const shortWin =
+    teamSnap.short && typeof teamSnap.short === "object" ? teamSnap.short : null;
+  return {
+    teamId: typeof teamSnap.team_id === "string" ? teamSnap.team_id : null,
+    ortg: shortWin && isFiniteNum(shortWin.ortg) ? shortWin.ortg : null,
+    drtg: shortWin && isFiniteNum(shortWin.drtg) ? shortWin.drtg : null,
+    pace: shortWin && isFiniteNum(shortWin.pace) ? shortWin.pace : null,
+    efgPct: shortWin && isFiniteNum(shortWin.efg_pct) ? shortWin.efg_pct : null,
+    restHours: isFiniteNum(teamSnap.rest_hours) ? teamSnap.rest_hours : null,
+    isBackToBack: teamSnap.is_back_to_back === true,
+    isThreeInFour: teamSnap.is_three_in_four === true,
+  };
+}
+
+/**
+ * Defensively extract features_json, raw_odds_json, and gemini_json without throwing.
+ */
+export function extractTechnicalDetails(signal) {
+  const warnings = [];
+  if (!signal || typeof signal !== "object") {
+    return {
+      featuresSummary: null,
+      geminiSummary: null,
+      hasProjectionParams: false,
+      warnings: ["Snapshot no disponible"],
+    };
+  }
+
+  const featuresRes = parseJsonSafe(signal.features_json);
+  if (featuresRes.corrupt) {
+    warnings.push("features_json no es JSON valido");
+  }
+  let featuresSummary = null;
+  if (featuresRes.ok && featuresRes.value) {
+    const f = featuresRes.value;
+    featuresSummary = {
+      isNeutralSite: f.is_neutral_site === true,
+      dataCutoffUtc: typeof f.data_cutoff_utc === "string" ? f.data_cutoff_utc : null,
+      home: summarizeTeamFeatures(f.home),
+      away: summarizeTeamFeatures(f.away),
+    };
+  }
+
+  const rawOddsRes = parseJsonSafe(signal.raw_odds_json);
+  if (rawOddsRes.corrupt) {
+    warnings.push("raw_odds_json no es JSON valido");
+  }
+
+  const geminiRes = parseJsonSafe(signal.gemini_json);
+  if (geminiRes.corrupt) {
+    warnings.push("gemini_json no es JSON valido");
+  }
+  let geminiSummary = null;
+  if (geminiRes.ok && geminiRes.value) {
+    const g = geminiRes.value;
+    const report =
+      g.report && typeof g.report === "object" ? g.report : g;
+    geminiSummary = {
+      qualitativeFlag:
+        typeof report.qualitative_flag === "string" ? report.qualitative_flag : null,
+      loadManagementRisk:
+        typeof report.load_management_risk === "string" ? report.load_management_risk : null,
+      summary: typeof report.summary === "string" ? report.summary : null,
+      keyInjuries: Array.isArray(report.key_injuries)
+        ? report.key_injuries.map((item) => String(item))
+        : [],
+      redFlags: Array.isArray(report.red_flags)
+        ? report.red_flags.map((item) => String(item))
+        : [],
+      fromCache: g.from_cache === true,
+      isStale: g.is_stale === true,
+    };
+  }
+
+  return {
+    featuresSummary,
+    geminiSummary,
+    hasProjectionParams: false,
+    warnings,
+  };
+}
+
+function renderCompactVerdictBadge(rawVerdict) {
+  const safe = sanitizeSafeVerdict(rawVerdict);
+  const cssClass =
+    safe.verdict === "APROBAR"
+      ? "badge-approve"
+      : safe.verdict === "DESCARTAR"
+        ? "badge-discard"
+        : "badge-review";
+  const untrustedTag = safe.untrusted
+    ? ` <span class="badge badge-warn">Valor no confiable</span>`
+    : "";
+  return `<span class="badge ${cssClass}">${escapeHtml(safe.verdict)}</span>${untrustedTag}`;
+}
+
+/**
+ * Compact persistent status banner for Modo Simple (Spec 09 §4.2, Q6).
+ * Shows real/mock mode, Go-Live Gate readiness, and alerts ONLY when cap_reached or warnings exist.
+ */
+export function renderGlobalStatusBanner(systemStatus, leagueStatus, extraWarnings = []) {
+  if (!systemStatus || typeof systemStatus !== "object") {
+    return `<div class="banner banner-warn" role="status">Cargando estado operativo...</div>`;
+  }
+  const modeChip = systemStatus.mock_mode
+    ? `<span class="badge badge-warn">MOCK_MODE ACTIVO</span>`
+    : `<span class="badge badge-ok">MODO REAL</span>`;
+  const modeText = systemStatus.mock_mode
+    ? "Datos simulados locales (sin llamadas externas)."
+    : "Conectado a APIs bajo Hard Cap diario UTC.";
+
+  const hasGate = leagueStatus && typeof leagueStatus === "object" && leagueStatus.go_live_gate;
+  let gateHtml = "";
+  if (hasGate) {
+    const safeGate = evaluateSafeReadiness(leagueStatus.go_live_gate);
+    const gateClass =
+      safeGate.status === "LISTA_PARA_OPERAR" ? "badge-approve" : "badge-review";
+    const leagueName = formatLeagueLabel(leagueStatus.league_id);
+    const simNote =
+      safeGate.status === "LISTA_PARA_OPERAR"
+        ? "Go-Live Gate cumplido"
+        : "Simulacion / Paper Trading — no apostar dinero real";
+    const inconsTag = safeGate.inconsistent
+      ? ` <span class="badge badge-danger">Inconsistencia en Gate</span>`
+      : "";
+    gateHtml = `<span class="compact-sep">·</span><span class="compact-league">${escapeHtml(leagueName)}:</span> <span class="badge ${gateClass}">${escapeHtml(safeGate.status)}</span>${inconsTag} <span class="compact-note">${escapeHtml(simNote)}</span>`;
+  }
+
+  const providers = Array.isArray(systemStatus.providers) ? systemStatus.providers : [];
+  const cappedProviders = providers
+    .filter((p) => p && p.cap_reached === true)
+    .map((p) => String(p.provider));
+  const capBanner = cappedProviders.length
+    ? `<div class="banner banner-error" role="alert"><strong>HARD CAP ALCANZADO:</strong> ${escapeHtml(cappedProviders.join(", "))} — nuevas llamadas externas bloqueadas hasta el proximo dia UTC.</div>`
+    : "";
+
+  const mergedWarnings = [
+    ...(Array.isArray(systemStatus.warnings) ? systemStatus.warnings : []),
+    ...(Array.isArray(extraWarnings) ? extraWarnings : []),
+  ].filter((w) => typeof w === "string" && w.length > 0);
+  const warningsBanner = mergedWarnings.length
+    ? `<div class="banner banner-warn" role="alert"><strong>Alertas operativas:</strong><ul>${mergedWarnings
+        .map((w) => `<li class="${STALE_OR_BLOCK_RE.test(w) ? "warn-strong" : ""}">${escapeHtml(w)}</li>`)
+        .join("")}</ul></div>`
+    : "";
+
+  return [
+    `<div class="compact-status ${systemStatus.mock_mode ? "compact-status-mock" : "compact-status-live"}" role="status">`,
+    `${modeChip} <span class="compact-note">${escapeHtml(modeText)}</span>${gateHtml}`,
+    `</div>`,
+    capBanner,
+    warningsBanner,
+  ].join("");
+}
+
+function renderTeamStatsRow(label, stats) {
+  if (!stats) {
+    return "";
+  }
+  const fatigue = [];
+  if (stats.isBackToBack) {
+    fatigue.push("Back-to-back");
+  }
+  if (stats.isThreeInFour) {
+    fatigue.push("3 en 4 dias");
+  }
+  const restText = stats.restHours !== null ? `${formatNumber(stats.restHours, 1)} h` : "—";
+  return [
+    `<li><strong>${escapeHtml(label)}:</strong> `,
+    `ORtg ${escapeHtml(formatNumber(stats.ortg, 1))} · `,
+    `DRtg ${escapeHtml(formatNumber(stats.drtg, 1))} · `,
+    `Pace ${escapeHtml(formatNumber(stats.pace, 1))} · `,
+    `eFG% ${escapeHtml(formatPercent(stats.efgPct, 1))} · `,
+    `Descanso ${escapeHtml(restText)}`,
+    fatigue.length ? ` (${escapeHtml(fatigue.join(", "))})` : "",
+    `</li>`,
+  ].join("");
+}
+
+function renderSingleSimpleCard(signal, options) {
+  const safe = sanitizeSafeVerdict(signal.verdict);
+  const gamesById =
+    options && options.gamesById && typeof options.gamesById === "object"
+      ? options.gamesById
+      : {};
+  const gameInfo = Object.hasOwn(gamesById, signal.game_id)
+    ? gamesById[signal.game_id]
+    : null;
+  const homeTeam = gameInfo && typeof gameInfo.home_team_name === "string"
+    ? gameInfo.home_team_name
+    : "";
+  const awayTeam = gameInfo && typeof gameInfo.away_team_name === "string"
+    ? gameInfo.away_team_name
+    : "";
+  const matchupHeader =
+    homeTeam && awayTeam
+      ? `${escapeHtml(homeTeam)} vs ${escapeHtml(awayTeam)}`
+      : `Partido ${escapeHtml(signal.game_id)}`;
+  const tipoffMeta =
+    signal.tipoff_utc ? formatUtcTimestamp(signal.tipoff_utc) : "—";
+
+  const bet = translateBetHuman({
+    market: signal.market,
+    selection: signal.selection,
+    line: signal.line,
+    homeTeam,
+    awayTeam,
+    isAlternate: signal.is_alternate === true,
+  });
+  const stake = calculatePracticeStakeAmount({
+    verdict: signal.verdict,
+    stakePct: signal.stake_pct,
+    bankroll: options?.bankroll ?? null,
+    currency: options?.currency ?? "$",
+    recommendedStakePct: signal.recommended_stake_pct,
+  });
+  const reason = summarizeSignalReason(signal);
+  const details = extractTechnicalDetails(signal);
+  const subtitle = VERDICT_SUBTITLES[safe.verdict];
+  const cardTone =
+    safe.verdict === "APROBAR"
+      ? "simple-card-approve"
+      : safe.verdict === "DESCARTAR"
+        ? "simple-card-discard"
+        : "simple-card-review";
+
+  const altBadge = bet.isAlternate
+    ? ` <span class="badge badge-discard">Linea alternativa</span>`
+    : "";
+  const simBadge =
+    options?.readinessStatus === "LISTA_PARA_OPERAR"
+      ? ""
+      : ` <span class="badge badge-review">Simulado / EN_PRUEBAS</span>`;
+
+  const breakersList =
+    Array.isArray(signal.breakers) && signal.breakers.length > 0
+      ? signal.breakers.map((b) => formatBreaker(b)).join(", ")
+      : "Ninguno";
+
+  const featuresBlock = details.featuresSummary
+    ? [
+        `<ul class="detail-list">`,
+        renderTeamStatsRow(homeTeam || "Equipo local", details.featuresSummary.home),
+        renderTeamStatsRow(awayTeam || "Equipo visitante", details.featuresSummary.away),
+        `<li><strong>Cancha neutral:</strong> ${details.featuresSummary.isNeutralSite ? "Si" : "No"} · <strong>Corte datos:</strong> <code>${escapeHtml(formatUtcTimestamp(details.featuresSummary.dataCutoffUtc))}</code></li>`,
+        `</ul>`,
+      ].join("")
+    : `<p class="muted">Resumen estadistico no disponible / no parseable en este snapshot.</p>`;
+
+  const geminiBlock = details.geminiSummary
+    ? [
+        `<dl class="kv-grid">`,
+        `<dt>Bandera cualitativa</dt><dd><code>${escapeHtml(details.geminiSummary.qualitativeFlag ?? "—")}</code></dd>`,
+        `<dt>Riesgo de descanso</dt><dd><code>${escapeHtml(details.geminiSummary.loadManagementRisk ?? "—")}</code></dd>`,
+        `<dt>Resumen</dt><dd>${escapeHtml(details.geminiSummary.summary ?? "—")}</dd>`,
+        `<dt>Lesiones clave</dt><dd>${escapeHtml(details.geminiSummary.keyInjuries.length ? details.geminiSummary.keyInjuries.join(", ") : "Ninguna reportada")}</dd>`,
+        `<dt>Banderas rojas</dt><dd>${escapeHtml(details.geminiSummary.redFlags.length ? details.geminiSummary.redFlags.join(", ") : "Ninguna")}</dd>`,
+        `<dt>Origen cache</dt><dd>${details.geminiSummary.fromCache ? "Si" : "No"}${details.geminiSummary.isStale ? " (stale)" : ""}</dd>`,
+        `</dl>`,
+      ].join("")
+    : `<p class="muted">Sin auditoria cualitativa registrada.</p>`;
+
+  const sigIdAttr =
+    signal.signal_id !== null && signal.signal_id !== undefined
+      ? escapeHtml(signal.signal_id)
+      : "";
+  const mathPassed =
+    (!Array.isArray(signal.breakers) || signal.breakers.length === 0) &&
+    isFiniteNum(signal.recommended_stake_pct) &&
+    signal.recommended_stake_pct > 0;
+
+  return [
+    `<article class="simple-card ${cardTone}">`,
+    `<div class="simple-card-head">`,
+    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${altBadge}${simBadge}</div></div>`,
+    `<div class="simple-verdict">${renderCompactVerdictBadge(signal.verdict)}<div class="simple-verdict-sub">${escapeHtml(subtitle)}</div></div>`,
+    `</div>`,
+    `<div class="simple-bet-box">`,
+    `<div class="simple-bet-title">${escapeHtml(bet.title)}</div>`,
+    `<p class="simple-bet-expl">${escapeHtml(bet.explanation)}</p>`,
+    `</div>`,
+    `<div class="simple-stake-row">`,
+    `<div><span class="simple-stake-label">Riesgo sugerido:</span> <strong>${escapeHtml(stake.label)}</strong>${stake.note ? `<div class="muted">${escapeHtml(stake.note)}</div>` : ""}</div>`,
+    `<div class="simple-odds-chip">Cuota ${escapeHtml(formatOdds(signal.decimal_odds))} · ${escapeHtml(signal.bookmaker_key)}</div>`,
+    `</div>`,
+    `<p class="simple-reason">${escapeHtml(reason)}</p>`,
+    `<details class="signal-details">`,
+    `<summary>Mas informacion / ¿Por que?</summary>`,
+    `<div class="details-body">`,
+    `<dl class="kv-grid">`,
+    `<dt>Prob. modelo vs mercado<span class="help-line">Estimacion del modelo frente al mercado sin margen.</span></dt><dd>${escapeHtml(formatPercent(signal.model_prob, 2))} vs ${escapeHtml(formatPercent(signal.market_fair_prob, 2))}</dd>`,
+    `<dt>Cuota ofrecida vs justa<span class="help-line">Pago de la casa frente al minimo para empatar segun el modelo.</span></dt><dd>${escapeHtml(formatOdds(signal.decimal_odds))} vs ${escapeHtml(formatOdds(signal.fair_odds))}</dd>`,
+    `<dt>EV%<span class="help-line">Ventaja esperada promedio por cada 100 unidades jugadas.</span></dt><dd>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</dd>`,
+    `<dt>Kelly rec. vs efectivo<span class="help-line">Porcentaje calculado (0.25x) frente al aplicado tras frenos.</span></dt><dd>${escapeHtml(formatRawPercent(signal.recommended_stake_pct, 2))} vs ${escapeHtml(formatRawPercent(signal.stake_pct, 2))}</dd>`,
+    `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(signal.bookmaker_key)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
+    `</dl>`,
+    `<h5>Contexto estadistico del snapshot</h5>`,
+    featuresBlock,
+    `<p class="muted">Proyeccion cruda (μ, σ): no incluida en el snapshot actual.</p>`,
+    `<h5>Auditoria cualitativa (Gemini)</h5>`,
+    geminiBlock,
+    details.warnings.length
+      ? `<div class="banner banner-warn">${escapeHtml(details.warnings.join(" · "))}</div>`
+      : "",
+    `<div class="quick-actions">`,
+    sigIdAttr
+      ? `<button type="button" class="btn-sm" data-action="inspect-signal" data-signal-id="${sigIdAttr}">Ver snapshot completo</button>`
+      : "",
+    `<button type="button" class="btn-sm btn-secondary" data-action="prefill-gemini" data-game-id="${escapeHtml(signal.game_id)}" data-tipoff="${escapeHtml(signal.tipoff_utc)}" data-signal-id="${sigIdAttr}" data-math-passed="${mathPassed ? "true" : "false"}">Auditar con Gemini</button>`,
+    `</div>`,
+    `</div></details>`,
+    `</article>`,
+  ].join("");
+}
+
+function collectSignals(analysis) {
+  if (!analysis || typeof analysis !== "object") {
+    return [];
+  }
+  if (Array.isArray(analysis.signals)) {
+    return analysis.signals;
+  }
+  if (Array.isArray(analysis.game_results)) {
+    return analysis.game_results.flatMap((gr) =>
+      gr && Array.isArray(gr.signals) ? gr.signals : []
+    );
+  }
+  return [];
+}
+
+/**
+ * Render beginner-friendly Modo Simple cards with APROBAR/REVISION_MANUAL first
+ * and DESCARTAR grouped inside a collapsed native <details> element (Spec 09 §5.2, Q5).
+ */
+export function renderSimpleSignalCards(analysis, options = {}) {
+  if (!analysis || typeof analysis !== "object") {
+    return `<div class="empty-state"><p>Pulsa <strong>Analizar jornada completa</strong> o elige un partido para ver las jugadas traducidas a lenguaje sencillo.</p></div>`;
+  }
+  const signals = collectSignals(analysis);
+  const warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
+  const warnHtml = warnings.length
+    ? `<div class="banner banner-warn"><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
+    : "";
+
+  if (signals.length === 0) {
+    return `${warnHtml}<div class="empty-state"><p>No se encontraron lineas evaluables para este analisis. Revisa si hay partidos programados y cuotas disponibles.</p></div>`;
+  }
+
+  const approved = [];
+  const review = [];
+  const discarded = [];
+  for (const sig of signals) {
+    const safe = sanitizeSafeVerdict(sig?.verdict);
+    if (safe.verdict === "APROBAR") {
+      approved.push(sig);
+    } else if (safe.verdict === "DESCARTAR") {
+      discarded.push(sig);
+    } else {
+      review.push(sig);
+    }
+  }
+
+  const primaryCards = [...approved, ...review]
+    .map((sig) => renderSingleSimpleCard(sig, options))
+    .join("");
+  const discardedCards = discarded
+    .map((sig) => renderSingleSimpleCard(sig, options))
+    .join("");
+
+  const summary = `<div class="summary-line">Resumen: <strong>${approved.length}</strong> APROBAR · <strong>${review.length}</strong> REVISION_MANUAL · <strong>${discarded.length}</strong> DESCARTAR</div>`;
+  const primarySection = primaryCards
+    ? `<div class="simple-cards-grid">${primaryCards}</div>`
+    : `<p class="muted">Ninguna jugada paso a APROBAR ni quedo en REVISION_MANUAL en este analisis.</p>`;
+  const discardedSection = discarded.length
+    ? `<details class="discarded-group"><summary>Ver partidos descartados (${discarded.length})</summary><div class="simple-cards-grid">${discardedCards}</div></details>`
+    : "";
+
+  return `${summary}${warnHtml}${primarySection}${discardedSection}`;
+}
+
+/**
+ * Native <details> plain-Spanish glossary for Panel Avanzado (Spec 09 §6.6).
+ */
+export function renderGlossaryAccordion() {
+  const items = GLOSSARY_ENTRIES.map(
+    (entry) =>
+      `<details class="glossary-item"><summary>${escapeHtml(entry.term)}</summary><p>${escapeHtml(entry.body)}</p></details>`
+  ).join("");
+  return `<div class="glossary-list">${items}</div>`;
+}

@@ -11,7 +11,12 @@ export const ALLOWED_IMAGE_MIMES = Object.freeze([
 
 export const MAX_IMAGE_BYTES = 4_194_304;
 
+export const PRACTICE_CURRENCIES = Object.freeze(["$", "€", "u"]);
+export const MAX_PRACTICE_BANKROLL = 1_000_000_000;
+
 const ALLOWED_IMAGE_SET = new Set(ALLOWED_IMAGE_MIMES);
+const PRACTICE_CURRENCY_SET = new Set(PRACTICE_CURRENCIES);
+const DECIMAL_BANKROLL_RE = /^-?\d+(?:\.\d+)?$/;
 const HTML_ESCAPE_MAP = Object.freeze({
   "&": "&amp;",
   "<": "&lt;",
@@ -142,4 +147,105 @@ export function isValidIsoUtc(value) {
   }
   const ms = Date.parse(value);
   return Number.isFinite(ms);
+}
+
+/**
+ * Parse and strictly validate the optional local practice bankroll input.
+ * @param {unknown} rawValue
+ * @returns {{ valid: boolean, amount: number | null, error: string | null }}
+ */
+export function parsePracticeBankroll(rawValue) {
+  if (rawValue === null || rawValue === undefined) {
+    return { valid: true, amount: null, error: null };
+  }
+  if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue)) {
+      return {
+        valid: false,
+        amount: null,
+        error: "Ingresa un numero valido para la banca de practica.",
+      };
+    }
+    if (rawValue <= 0) {
+      return {
+        valid: false,
+        amount: null,
+        error: "Ingresa una banca mayor a 0.",
+      };
+    }
+    if (rawValue > MAX_PRACTICE_BANKROLL) {
+      return {
+        valid: false,
+        amount: null,
+        error: "El monto supera el limite permitido.",
+      };
+    }
+    return { valid: true, amount: rawValue, error: null };
+  }
+  if (typeof rawValue !== "string") {
+    return {
+      valid: false,
+      amount: null,
+      error: "Ingresa un numero valido para la banca de practica.",
+    };
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed === "") {
+    return { valid: true, amount: null, error: null };
+  }
+  const normalized =
+    trimmed.includes(",") && !trimmed.includes(".")
+      ? trimmed.replace(",", ".")
+      : trimmed;
+  if (!DECIMAL_BANKROLL_RE.test(normalized)) {
+    return {
+      valid: false,
+      amount: null,
+      error: "Ingresa un numero valido para la banca de practica.",
+    };
+  }
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      amount: null,
+      error: "Ingresa un numero valido para la banca de practica.",
+    };
+  }
+  if (num <= 0) {
+    return {
+      valid: false,
+      amount: null,
+      error: "Ingresa una banca mayor a 0.",
+    };
+  }
+  if (num > MAX_PRACTICE_BANKROLL) {
+    return {
+      valid: false,
+      amount: null,
+      error: "El monto supera el limite permitido.",
+    };
+  }
+  return { valid: true, amount: num, error: null };
+}
+
+/**
+ * Normalize the local practice bankroll currency/unit symbol.
+ * @param {unknown} rawCurrency
+ * @returns {"$" | "€" | "u"}
+ */
+export function sanitizePracticeCurrency(rawCurrency) {
+  if (typeof rawCurrency === "string" && PRACTICE_CURRENCY_SET.has(rawCurrency)) {
+    return /** @type {"$" | "€" | "u"} */ (rawCurrency);
+  }
+  return "$";
+}
+
+/**
+ * Normalize active UI view mode between "simple" and "advanced".
+ * @param {unknown} rawMode
+ * @returns {"simple" | "advanced"}
+ */
+export function sanitizeViewMode(rawMode) {
+  return rawMode === "advanced" ? "advanced" : "simple";
 }

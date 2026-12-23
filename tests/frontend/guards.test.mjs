@@ -4,11 +4,16 @@ import { describe, it } from "node:test";
 import {
   ALLOWED_IMAGE_MIMES,
   MAX_IMAGE_BYTES,
+  MAX_PRACTICE_BANKROLL,
+  PRACTICE_CURRENCIES,
   assertRelativeApiPath,
   escapeHtml,
   evaluateSafeReadiness,
   isValidIsoUtc,
+  parsePracticeBankroll,
+  sanitizePracticeCurrency,
   sanitizeSafeVerdict,
+  sanitizeViewMode,
   validateImageFile,
 } from "../../frontend/js/guards.mjs";
 
@@ -142,5 +147,34 @@ describe("T01 — guards.mjs (E04, E05, E07, E08)", () => {
     assert.equal(isValidIsoUtc("2027-07-17T16:00:00+02:00"), false);
     assert.equal(isValidIsoUtc("2027-13-99T99:00:00Z"), false);
     assert.equal(isValidIsoUtc(null), false);
+  });
+
+  it("validates local practice bankroll, currency symbol, and view mode (Spec 09 E01-E02)", () => {
+    assert.deepEqual(PRACTICE_CURRENCIES, ["$", "€", "u"]);
+    assert.deepEqual(parsePracticeBankroll(""), { valid: true, amount: null, error: null });
+    assert.deepEqual(parsePracticeBankroll("   "), { valid: true, amount: null, error: null });
+    assert.deepEqual(parsePracticeBankroll(null), { valid: true, amount: null, error: null });
+    assert.deepEqual(parsePracticeBankroll(undefined), { valid: true, amount: null, error: null });
+    assert.deepEqual(parsePracticeBankroll("1000"), { valid: true, amount: 1000, error: null });
+    assert.deepEqual(parsePracticeBankroll("500,50"), { valid: true, amount: 500.5, error: null });
+    assert.deepEqual(parsePracticeBankroll(250.25), { valid: true, amount: 250.25, error: null });
+
+    for (const bad of ["0", "-10", "abc", "NaN", "Infinity", 0, -5, NaN, Infinity, {}, String(MAX_PRACTICE_BANKROLL + 1), MAX_PRACTICE_BANKROLL + 1]) {
+      const res = parsePracticeBankroll(bad);
+      assert.equal(res.valid, false, `Expected invalid for ${String(bad)}`);
+      assert.equal(res.amount, null);
+      assert.equal(typeof res.error, "string");
+    }
+    assert.equal(parsePracticeBankroll("1e999").valid, false);
+
+    assert.equal(sanitizePracticeCurrency("$"), "$");
+    assert.equal(sanitizePracticeCurrency("€"), "€");
+    assert.equal(sanitizePracticeCurrency("u"), "u");
+    assert.equal(sanitizePracticeCurrency("GBP"), "$");
+    assert.equal(sanitizePracticeCurrency(null), "$");
+
+    assert.equal(sanitizeViewMode("advanced"), "advanced");
+    assert.equal(sanitizeViewMode("simple"), "simple");
+    assert.equal(sanitizeViewMode("bogus"), "simple");
   });
 });

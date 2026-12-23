@@ -154,6 +154,17 @@
   - Se modifica Spec 03 (`backend/adapters/`, `len(ExternalProvider) != 4`) o `ApiBasketballIngestor` devuelve `warnings: []` ante `errors` no vacío.
   - Cobertura < 90 % en `backend/pipeline/`, regresión en cualquier paquete backend/Node, o fallo en `mypy --strict` sobre los 10 paquetes.
 
+## 09 — Interfaz Intuitiva con Divulgación Progresiva (`specs/09-intuitive-ui.md`)
+- **Estado:** [x] Completada (2026-12-22 — 28 passed Node v26 [`99.11 %` líneas / `86.38 %` ramas / `99.11 %` funcs en 7 módulos puros], 188 passed pytest [`94.37 %` global], `92 %` `backend/pipeline`, `91 %` `backend/web` [`app.py` `100 %`, `__init__.py` `100 %`], `94 %` `backend/services`, `95 %` `backend/api`, `99 %` `backend/gemini`, `98 %` `backend/odds`, `92 %` `backend/modeling`, `93 %` `backend/adapters`, `99 %` `backend/leagues`, `99 %` `backend/core_math`, `mypy --strict` verde en 72 archivos)
+- **Objetivo exacto:** rediseñar `frontend/` con divulgación progresiva (Modo Simple en 2 pasos + selector de partidos programados con nombres reales + banca de práctica local `$`/`€`/`u` persistida con la pestaña activa en `localStorage` y botón `"Limpiar"` + tarjetas traducidas en español + `<details>` "Más información / ¿Por qué?" + `DESCARTAR` agrupados en `<details>` + Panel Avanzado completo con desglose de 4 APIs y glosario desplegable), añadir el módulo puro `frontend/js/explainers.mjs` (`10` archivos en `frontend/`) y exponer el endpoint aditivo de solo lectura `GET /api/v1/leagues/{league_id}/games` en `backend/web/app.py` sin tocar Specs 01–06.
+- **Dependencias:** 01, 02, 03, 03b, 04, 05, 06, 07, 08, 08b.
+- **Cobertura mínima:** ≥ 80 % líneas, ramas y funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, ≥ 85 % líneas y ramas en `backend/web/`, regresión intacta en los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 09):**
+  - La UI oculta `MOCK_MODE`, `EN_PRUEBAS`, un `cap_reached` o `warnings`, muestra `APROBAR` sin literal exacto del backend, o muestra monto > 0 en `REVISION_MANUAL` / `DESCARTAR`.
+  - Se modifican Specs 01–06 o `backend/pipeline/`, se añaden archivos extra en `backend/web/` (`len(py_files) != 3`), o se introduce `npm`/bundler/CDN/`style=`/`<script>` inline/`PUT`/`PATCH`/`DELETE`/secretos en `frontend/`.
+  - `GET /api/v1/leagues/{league_id}/games` realiza llamadas de red externas, mezcla ligas o acepta `as_of_utc` naive/inválido.
+  - Cobertura Node v26 < 80 %, `backend/web` < 85 %, regresión en cualquier paquete backend o fallo en `mypy --strict` sobre los 10 paquetes.
+
 ---
 
 ## Riesgos y decisiones pendientes
