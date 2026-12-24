@@ -392,6 +392,10 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert client.get("/api/v1/leagues/unknown/line-movements").status_code == 404
     assert client.get("/api/v1/leagues/nba/line-movements?as_of_utc=2027-07-17T16:00:00").status_code == 422
     assert client.get("/api/v1/leagues/nba/line-movements?as_of_utc=not-a-date").status_code == 422
+    for suffix in ("", "%20"):
+        assert client.get(f"/api/v1/leagues/nba/games?as_of_utc={suffix}").status_code == 200
+        assert client.get(f"/api/v1/leagues/nba/injuries?as_of_utc={suffix}").status_code == 200
+        assert client.get(f"/api/v1/leagues/nba/line-movements?as_of_utc={suffix}").status_code == 200
     r_lm_mock = client.get(
         f"/api/v1/leagues/nba/line-movements?as_of_utc={format_utc_iso(MOCK_CLOCK_UTC)}"
     )
@@ -420,6 +424,9 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
         live_container.model_provider(LeagueId.NBA, MOCK_CLOCK_UTC)
 
     live_client = TestClient(create_web_app(live_container), raise_server_exceptions=False)
+    r_index_live = live_client.get("/")
+    assert r_index_live.status_code == 200
+    assert r_index_live.headers.get("cache-control") == "no-store"
     r_live = live_client.get("/api/v1/system/status")
     assert r_live.status_code == 200
     assert r_live.json()["mock_mode"] is False

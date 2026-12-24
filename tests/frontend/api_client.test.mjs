@@ -56,12 +56,15 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     });
     await api.listScheduledGames("nba", "2027-07-17T16:00:00Z");
     await api.listScheduledGames("euroleague");
+    await api.listScheduledGames("ncaab", "   ");
     await api.getLeagueInjuries("nba", "2027-07-17T16:00:00Z");
     await api.getLeagueInjuries("euroleague");
+    await api.getLeagueInjuries("ncaab", "");
     await api.getLeagueLineMovements("nba", "2027-07-17T16:00:00Z");
     await api.getLeagueLineMovements("euroleague");
+    await api.getLeagueLineMovements("ncaab", "   ");
 
-    assert.equal(calls.length, 17);
+    assert.equal(calls.length, 20);
     for (const call of calls) {
       assert.equal(call.url.startsWith("/api/v1/"), true);
       assert.equal(call.method === "GET" || call.method === "POST", true);
@@ -81,10 +84,13 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     assert.equal(calls[10].url, "/api/v1/leagues/nba/calibration-review");
     assert.equal(calls[11].url.includes("/api/v1/leagues/nba/games?as_of_utc="), true);
     assert.equal(calls[12].url, "/api/v1/leagues/euroleague/games");
-    assert.equal(calls[13].url.includes("/api/v1/leagues/nba/injuries?as_of_utc="), true);
-    assert.equal(calls[14].url, "/api/v1/leagues/euroleague/injuries");
-    assert.equal(calls[15].url.includes("/api/v1/leagues/nba/line-movements?as_of_utc="), true);
-    assert.equal(calls[16].url, "/api/v1/leagues/euroleague/line-movements");
+    assert.equal(calls[13].url, "/api/v1/leagues/ncaab/games");
+    assert.equal(calls[14].url.includes("/api/v1/leagues/nba/injuries?as_of_utc="), true);
+    assert.equal(calls[15].url, "/api/v1/leagues/euroleague/injuries");
+    assert.equal(calls[16].url, "/api/v1/leagues/ncaab/injuries");
+    assert.equal(calls[17].url.includes("/api/v1/leagues/nba/line-movements?as_of_utc="), true);
+    assert.equal(calls[18].url, "/api/v1/leagues/euroleague/line-movements");
+    assert.equal(calls[19].url, "/api/v1/leagues/ncaab/line-movements");
   });
 
   it("parses JSON ErrorResponse, detail fallback, and non-JSON error responses (E09, E10)", async () => {

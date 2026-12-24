@@ -255,24 +255,38 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     };
   }
 
-  async function refreshSystem() {
-    const [status, leagues] = await Promise.all([
-      client.getSystemStatus(),
-      client.listLeagues(),
-    ]);
+  async function ensureAsOfUtc() {
+    const existing = readAsOfUtc();
+    if (existing) {
+      return existing;
+    }
+    const status = await client.getSystemStatus();
     dispatch({ type: "SET_SYSTEM_STATUS", payload: status });
-    dispatch({ type: "SET_LEAGUES", payload: leagues });
+    return readAsOfUtc();
+  }
+
+  async function refreshSystem() {
+    const statusTask = client.getSystemStatus().then((status) => {
+      dispatch({ type: "SET_SYSTEM_STATUS", payload: status });
+      return status;
+    });
+    const leaguesTask = client.listLeagues().then((leagues) => {
+      dispatch({ type: "SET_LEAGUES", payload: leagues });
+      return leagues;
+    });
+    await Promise.all([statusTask, leaguesTask]);
   }
 
   async function refreshLeagueSlices() {
-    const asOf = readAsOfUtc();
+    const asOf = await ensureAsOfUtc();
     if (!asOf) {
       return;
     }
     const lid = state.activeLeagueId;
+    const historyFilters = { ...currentHistoryFilters(), as_of_utc: asOf };
     const [leagueStatus, signals, metrics, scheduledResp, injuriesResp, movementsResp] = await Promise.all([
       client.getLeagueStatus(lid, asOf),
-      client.listSignals(lid, currentHistoryFilters()),
+      client.listSignals(lid, historyFilters),
       client.getMetrics(lid, asOf),
       client.listScheduledGames(lid, asOf),
       client.getLeagueInjuries(lid, asOf).catch(() => ({
@@ -392,8 +406,9 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
   byId(doc, "btn-simple-analyze-slate")?.addEventListener("click", () => {
     void runSafe(async () => {
+      const asOf = await ensureAsOfUtc();
       const payload = {
-        as_of_utc: readAsOfUtc(),
+        as_of_utc: asOf,
         include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
         manual_override: false,
       };
@@ -413,10 +428,11 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
           message: "No hay partido programado seleccionado para analizar.",
         };
       }
+      const asOf = await ensureAsOfUtc();
       const newsRaw = byId(doc, "simple-news")?.value.trim() ?? "";
       const payload = {
         game_id: gameId,
-        as_of_utc: readAsOfUtc(),
+        as_of_utc: asOf,
         include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
         news_text: newsRaw || null,
         manual_override: false,
@@ -445,7 +461,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
   byId(doc, "btn-analyze-slate")?.addEventListener("click", () => {
     void runSafe(async () => {
-      const asOf = readAsOfUtc();
+      const asOf = await ensureAsOfUtc();
       const payload = {
         as_of_utc: asOf,
         include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
@@ -465,10 +481,11 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       if (!gameId) {
         throw { errorCode: "validation_error", message: "Ingresa game_id para analisis individual." };
       }
+      const asOf = await ensureAsOfUtc();
       const newsRaw = byId(doc, "analyze-news")?.value.trim() ?? "";
       const payload = {
         game_id: gameId,
-        as_of_utc: readAsOfUtc(),
+        as_of_utc: asOf,
         include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
         news_text: newsRaw || null,
         manual_override: Boolean(byId(doc, "analyze-override")?.checked),
@@ -489,12 +506,13 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       if (!check.ok) {
         throw { errorCode: "invalid_image", message: check.reason };
       }
+      const asOf = await ensureAsOfUtc();
       const formData = new FormData();
       formData.set("game_id", byId(doc, "gemini-game-id")?.value.trim() ?? "");
       formData.set("home_team", byId(doc, "gemini-home")?.value.trim() ?? "");
       formData.set("away_team", byId(doc, "gemini-away")?.value.trim() ?? "");
       formData.set("tipoff_utc", byId(doc, "gemini-tipoff")?.value.trim() ?? "");
-      formData.set("as_of_utc", readAsOfUtc());
+      formData.set("as_of_utc", asOf);
       formData.set("news_text", byId(doc, "gemini-news")?.value.trim() ?? "");
       formData.set("math_passed", String(Boolean(byId(doc, "gemini-math-passed")?.checked)));
       formData.set("manual_override", String(Boolean(byId(doc, "gemini-override")?.checked)));
@@ -514,23 +532,32 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
   byId(doc, "history-filter-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void runSafe(async () => {
-      const signals = await client.listSignals(state.activeLeagueId, currentHistoryFilters());
+      const asOf = await ensureAsOfUtc();
+      const signals = await client.listSignals(state.activeLeagueId, {
+        ...currentHistoryFilters(),
+        as_of_utc: asOf,
+      });
       dispatch({ type: "SET_SIGNALS", payload: signals });
     });
   });
 
   byId(doc, "btn-refresh-history")?.addEventListener("click", () => {
     void runSafe(async () => {
-      const signals = await client.listSignals(state.activeLeagueId, currentHistoryFilters());
+      const asOf = await ensureAsOfUtc();
+      const signals = await client.listSignals(state.activeLeagueId, {
+        ...currentHistoryFilters(),
+        as_of_utc: asOf,
+      });
       dispatch({ type: "SET_SIGNALS", payload: signals });
     });
   });
 
   byId(doc, "btn-refresh-metrics")?.addEventListener("click", () => {
     void runSafe(async () => {
-      const metrics = await client.getMetrics(state.activeLeagueId, readAsOfUtc());
+      const asOf = await ensureAsOfUtc();
+      const metrics = await client.getMetrics(state.activeLeagueId, asOf);
       dispatch({ type: "SET_METRICS", payload: metrics });
-      const status = await client.getLeagueStatus(state.activeLeagueId, readAsOfUtc());
+      const status = await client.getLeagueStatus(state.activeLeagueId, asOf);
       dispatch({ type: "SET_LEAGUE_STATUS", payload: status });
     });
   });
@@ -556,10 +583,11 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
   byId(doc, "calibration-review-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void runSafe(async () => {
+      const asOf = await ensureAsOfUtc();
       const payload = {
         calibration_reviewed: Boolean(byId(doc, "review-approved")?.checked),
         reviewer_note: byId(doc, "review-note")?.value.trim() ?? "",
-        reviewed_at_utc: byId(doc, "review-at-utc")?.value.trim() || readAsOfUtc(),
+        reviewed_at_utc: byId(doc, "review-at-utc")?.value.trim() || asOf,
       };
       await client.recordCalibrationReview(state.activeLeagueId, payload);
       await refreshSystem();

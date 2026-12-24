@@ -22,8 +22,12 @@ export class ApiError extends Error {
 function buildQuery(params) {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== "") {
-      search.set(key, String(value));
+    if (value === undefined || value === null) {
+      continue;
+    }
+    const normalized = typeof value === "string" ? value.trim() : String(value);
+    if (normalized !== "") {
+      search.set(key, normalized);
     }
   }
   const qs = search.toString();

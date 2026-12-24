@@ -1,6 +1,7 @@
 """FastAPI web composition wrapping backend.api.create_app with static UI and strict CSP."""
 
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 import mimetypes
 from pathlib import Path
 from typing import Annotated
@@ -63,6 +64,15 @@ class ScheduledGamesResponse(BaseModel):
     games: tuple[ScheduledGameSummary, ...]
 
 
+def _resolve_optional_as_of_utc(
+    container: AppContainer,
+    as_of_utc: str | None,
+) -> datetime:
+    if as_of_utc is None or not as_of_utc.strip():
+        return validate_as_of_utc(container.clock_fn())
+    return parse_utc_iso(as_of_utc.strip())
+
+
 def create_web_app(
     container: AppContainer | None = None,
     *,
@@ -88,11 +98,7 @@ def create_web_app(
     ) -> ScheduledGamesResponse:
         """Return strictly read-only scheduled matchups for one league (zero network)."""
         cfg = require_league_config(active_container, league_id)
-        cutoff = (
-            validate_as_of_utc(active_container.clock_fn())
-            if as_of_utc is None
-            else parse_utc_iso(as_of_utc)
-        )
+        cutoff = _resolve_optional_as_of_utc(active_container, as_of_utc)
         raw_games = active_container.games_provider(cfg.league_id, cutoff)
         filtered = sorted(
             (
@@ -134,11 +140,7 @@ def create_web_app(
     ) -> LeagueInjuriesSnapshot:
         """Return strictly fail-safe read-only league injuries snapshot (zero secrets)."""
         cfg = require_league_config(active_container, league_id)
-        cutoff = (
-            validate_as_of_utc(active_container.clock_fn())
-            if as_of_utc is None
-            else parse_utc_iso(as_of_utc)
-        )
+        cutoff = _resolve_optional_as_of_utc(active_container, as_of_utc)
         if isinstance(active_container.orchestrator, InjuryAwareSignalOrchestrator):
             return active_container.orchestrator.get_league_injuries(
                 cfg.league_id, cutoff
@@ -165,11 +167,7 @@ def create_web_app(
     ) -> LeagueLineMovementsResponse:
         """Return strictly read-only causal line movements for one league (zero network)."""
         cfg = require_league_config(active_container, league_id)
-        cutoff = (
-            validate_as_of_utc(active_container.clock_fn())
-            if as_of_utc is None
-            else parse_utc_iso(as_of_utc)
-        )
+        cutoff = _resolve_optional_as_of_utc(active_container, as_of_utc)
         return compute_league_line_movements(
             db_path=active_container.paper_repo.db_path,
             league_id=cfg.league_id,
@@ -186,9 +184,7 @@ def create_web_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
-        if active_container.env_settings.mock_mode and (
-            request.url.path == "/" or request.url.path.startswith("/assets")
-        ):
+        if request.url.path == "/" or request.url.path.startswith("/assets"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
