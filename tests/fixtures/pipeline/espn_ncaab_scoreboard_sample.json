@@ -1,0 +1,141 @@
+{
+  "season": {"type": 2, "year": 2027},
+  "day": {"date": "2026-12-19"},
+  "events": [
+    {
+      "id": "401921675",
+      "date": "2026-12-19T22:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": true,
+          "status": {"period": 2, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "76", "team": {"id": "127", "abbreviation": "MSU", "displayName": "Michigan State Spartans", "shortDisplayName": "Michigan St", "conferenceId": "7"}},
+            {"homeAway": "away", "score": "74", "team": {"id": "2250", "abbreviation": "GONZ", "displayName": "Gonzaga Bulldogs", "shortDisplayName": "Gonzaga", "conferenceId": "21"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401917973",
+      "date": "2026-12-19T23:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 3, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "87", "team": {"id": "56", "abbreviation": "STET", "displayName": "Stetson Hatters", "shortDisplayName": "Stetson", "conferenceId": "46"}},
+            {"homeAway": "away", "score": "84", "team": {"id": "2000", "abbreviation": "ACU", "displayName": "Abilene Christian Wildcats", "shortDisplayName": "Abilene Christian", "conferenceId": "30"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999001",
+      "date": "2026-12-19T23:30Z",
+      "season": {"type": 3, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": true,
+          "status": {"period": 4, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "91", "team": {"id": "150", "abbreviation": "DUKE", "displayName": "Duke Blue Devils", "shortDisplayName": "Duke", "conferenceId": "2"}},
+            {"homeAway": "away", "score": "88", "team": {"id": "2305", "abbreviation": "KU", "displayName": "Kansas Jayhawks", "shortDisplayName": "Kansas", "conferenceId": "8"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999002",
+      "date": "2026-12-19T21:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 2, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "80", "team": {"id": "153", "abbreviation": "UNC", "displayName": "North Carolina Tar Heels", "shortDisplayName": "North Carolina", "conferenceId": "2"}},
+            {"homeAway": "away", "score": "70", "team": {"id": "12", "abbreviation": "ARIZ", "displayName": "Arizona Wildcats", "shortDisplayName": "Arizona", "conferenceId": "8"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999003",
+      "date": "2026-12-19T20:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 1, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "40", "team": {"id": "130", "abbreviation": "MICH", "displayName": "Michigan Wolverines", "shortDisplayName": "Michigan", "conferenceId": "7"}},
+            {"homeAway": "away", "score": "35", "team": {"id": "275", "abbreviation": "WIS", "displayName": "Wisconsin Badgers", "shortDisplayName": "Wisconsin", "conferenceId": "7"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401927344",
+      "date": "2026-12-19T19:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 2, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "77", "team": {"id": "2169", "abbreviation": "DSU", "displayName": "Delaware State Hornets", "shortDisplayName": "Delaware St", "conferenceId": "16"}},
+            {"homeAway": "away", "score": "68", "team": {"id": "144", "abbreviation": "FPU", "displayName": "Franklin Pierce Ravens", "shortDisplayName": "Franklin Pierce", "conferenceId": null}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999004",
+      "date": "2026-11-01T18:00Z",
+      "season": {"type": 1, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 2, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "90", "team": {"id": "150", "abbreviation": "DUKE", "displayName": "Duke Blue Devils", "conferenceId": "2"}},
+            {"homeAway": "away", "score": "65", "team": {"id": "153", "abbreviation": "UNC", "displayName": "North Carolina Tar Heels", "conferenceId": "2"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999005",
+      "date": "2026-12-19T17:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 2, "type": {"name": "STATUS_FINAL", "state": "post", "completed": true}},
+          "competitors": [
+            {"homeAway": "home", "score": "72", "team": {"id": "bad-id", "abbreviation": "BAD", "displayName": "Bad Team", "conferenceId": "2"}},
+            {"homeAway": "away", "score": "60", "team": {"id": "127", "abbreviation": "MSU", "displayName": "Michigan State Spartans", "conferenceId": "7"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "401999006",
+      "date": "2026-11-25T02:00Z",
+      "season": {"type": 2, "year": 2027},
+      "competitions": [
+        {
+          "neutralSite": false,
+          "status": {"period": 0, "type": {"name": "STATUS_SCHEDULED", "state": "pre", "completed": false}},
+          "competitors": [
+            {"homeAway": "home", "score": "0", "team": {"id": "41", "abbreviation": "CONN", "displayName": "UConn Huskies", "shortDisplayName": "UConn", "conferenceId": "4"}},
+            {"homeAway": "away", "score": "0", "team": {"id": "2250", "abbreviation": "GONZ", "displayName": "Gonzaga Bulldogs", "shortDisplayName": "Gonzaga", "conferenceId": "21"}}
+          ]
+        }
+      ]
+    }
+  ]
+}

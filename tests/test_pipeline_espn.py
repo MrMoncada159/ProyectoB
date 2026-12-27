@@ -516,7 +516,7 @@ def test_t05_cli_espn_auto_default_and_date_validation(tmp_path: Path) -> None:
     # Validation errors -> exit 1
     for bad_args in (
         ["ingest-history", "--league", "euroleague", "--season", "2026-2027", "--provider", "espn"],
-        ["ingest-schedule", "--league", "ncaab", "--season", "2026-2027", "--provider", "espn"],
+        ["ingest-history", "--league", "ncaab", "--season", "2026-2027", "--provider", "nba_api"],
         ["ingest-history", "--league", "nba", "--season", "2026-2027", "--start-date", "2026-12-21", "--end-date", "2026-12-20"],
         ["ingest-history", "--league", "nba", "--season", "2026-2027", "--start-date", "bad-date"],
         ["ingest-history", "--league", "nba", "--season", "2026-2027", "--days", "0"],

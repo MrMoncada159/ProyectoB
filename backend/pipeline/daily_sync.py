@@ -38,10 +38,14 @@ from backend.services.repository import PaperTradingRepository
 
 def _resolve_provider(raw_provider: str, league_id: LeagueId) -> str:
     if raw_provider == "auto":
-        return "espn" if league_id is LeagueId.NBA else "api_basketball"
-    if raw_provider in ("espn", "nba_api") and league_id is not LeagueId.NBA:
+        return "espn" if league_id in (LeagueId.NBA, LeagueId.NCAAB) else "api_basketball"
+    if raw_provider == "espn" and league_id not in (LeagueId.NBA, LeagueId.NCAAB):
         raise UnsupportedProviderForLeagueError(
-            f"{raw_provider} supports only 'nba', got {league_id.value!r}"
+            f"espn supports only 'nba' and 'ncaab', got {league_id.value!r}"
+        )
+    if raw_provider == "nba_api" and league_id is not LeagueId.NBA:
+        raise UnsupportedProviderForLeagueError(
+            f"nba_api supports only 'nba', got {league_id.value!r}"
         )
     return raw_provider
 

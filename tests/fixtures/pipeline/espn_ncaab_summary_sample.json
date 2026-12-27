@@ -1,0 +1,166 @@
+{
+  "401921675": {
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"id": "127", "abbreviation": "MSU", "displayName": "Michigan State Spartans"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "28-53"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "5-15"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "15-20"},
+            {"name": "offensiveRebounds", "displayValue": "10"},
+            {"name": "defensiveRebounds", "displayValue": "21"},
+            {"name": "totalRebounds", "displayValue": "31"},
+            {"name": "assists", "displayValue": "22"},
+            {"name": "steals", "displayValue": "3"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "turnovers", "displayValue": "14"},
+            {"name": "totalTurnovers", "displayValue": "14"},
+            {"name": "fouls", "displayValue": "18"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"id": "2250", "abbreviation": "GONZ", "displayName": "Gonzaga Bulldogs"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "24-64"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "5-19"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "21-27"},
+            {"name": "offensiveRebounds", "displayValue": "16"},
+            {"name": "defensiveRebounds", "displayValue": "19"},
+            {"name": "totalRebounds", "displayValue": "35"},
+            {"name": "assists", "displayValue": "13"},
+            {"name": "steals", "displayValue": "11"},
+            {"name": "blocks", "displayValue": "1"},
+            {"name": "turnovers", "displayValue": "10"},
+            {"name": "totalTurnovers", "displayValue": "10"},
+            {"name": "fouls", "displayValue": "19"}
+          ]
+        }
+      ]
+    }
+  },
+  "401917973": {
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"id": "56", "abbreviation": "STET", "displayName": "Stetson Hatters"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "30-60"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "9-22"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "18-24"},
+            {"name": "offensiveRebounds", "displayValue": "9"},
+            {"name": "defensiveRebounds", "displayValue": "24"},
+            {"name": "totalRebounds", "displayValue": "33"},
+            {"name": "assists", "displayValue": "16"},
+            {"name": "steals", "displayValue": "6"},
+            {"name": "blocks", "displayValue": "4"},
+            {"name": "turnovers", "displayValue": "11"},
+            {"name": "fouls", "displayValue": "17"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"id": "2000", "abbreviation": "ACU", "displayName": "Abilene Christian Wildcats"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "29-62"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "8-20"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "18-22"},
+            {"name": "offensiveRebounds", "displayValue": "11"},
+            {"name": "defensiveRebounds", "displayValue": "22"},
+            {"name": "totalRebounds", "displayValue": "33"},
+            {"name": "assists", "displayValue": "14"},
+            {"name": "steals", "displayValue": "7"},
+            {"name": "blocks", "displayValue": "2"},
+            {"name": "turnovers", "displayValue": "13"},
+            {"name": "fouls", "displayValue": "20"}
+          ]
+        }
+      ]
+    }
+  },
+  "401999001": {
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"id": "150", "abbreviation": "DUKE", "displayName": "Duke Blue Devils"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "31-65"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "10-25"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "19-24"},
+            {"name": "offensiveRebounds", "displayValue": "12"},
+            {"name": "defensiveRebounds", "displayValue": "26"},
+            {"name": "totalRebounds", "displayValue": "38"},
+            {"name": "assists", "displayValue": "18"},
+            {"name": "steals", "displayValue": "7"},
+            {"name": "blocks", "displayValue": "5"},
+            {"name": "turnovers", "displayValue": "12"},
+            {"name": "totalTurnovers", "displayValue": "14"},
+            {"name": "fouls", "displayValue": "19"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"id": "2305", "abbreviation": "KU", "displayName": "Kansas Jayhawks"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "32-68"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "8-22"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "16-20"},
+            {"name": "offensiveRebounds", "displayValue": "10"},
+            {"name": "defensiveRebounds", "displayValue": "24"},
+            {"name": "totalRebounds", "displayValue": "34"},
+            {"name": "assists", "displayValue": "17"},
+            {"name": "steals", "displayValue": "8"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "turnovers", "displayValue": "10"},
+            {"name": "totalTurnovers", "displayValue": "11"},
+            {"name": "fouls", "displayValue": "21"}
+          ]
+        }
+      ]
+    }
+  },
+  "401999002": {
+    "boxscore": {
+      "teams": [
+        {
+          "homeAway": "home",
+          "team": {"id": "153", "abbreviation": "UNC", "displayName": "North Carolina Tar Heels"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "20-55"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "5-18"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "10-14"},
+            {"name": "offensiveRebounds", "displayValue": "8"},
+            {"name": "defensiveRebounds", "displayValue": "20"},
+            {"name": "totalRebounds", "displayValue": "28"},
+            {"name": "assists", "displayValue": "12"},
+            {"name": "steals", "displayValue": "4"},
+            {"name": "blocks", "displayValue": "2"},
+            {"name": "totalTurnovers", "displayValue": "12"},
+            {"name": "fouls", "displayValue": "16"}
+          ]
+        },
+        {
+          "homeAway": "away",
+          "team": {"id": "12", "abbreviation": "ARIZ", "displayName": "Arizona Wildcats"},
+          "statistics": [
+            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "25-58"},
+            {"name": "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "displayValue": "7-20"},
+            {"name": "freeThrowsMade-freeThrowsAttempted", "displayValue": "13-17"},
+            {"name": "offensiveRebounds", "displayValue": "9"},
+            {"name": "defensiveRebounds", "displayValue": "21"},
+            {"name": "totalRebounds", "displayValue": "30"},
+            {"name": "assists", "displayValue": "14"},
+            {"name": "steals", "displayValue": "6"},
+            {"name": "blocks", "displayValue": "3"},
+            {"name": "totalTurnovers", "displayValue": "10"},
+            {"name": "fouls", "displayValue": "18"}
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -245,10 +245,18 @@ def test_t07_cli_subcommands_exit_codes_and_redaction(
     )
     assert code == 2
 
-    # 5b. Exhausted hard cap on fresh league feed -> exit 2 cleanly
+    # 5b. Exhausted hard cap on fresh league feed -> exit 2 cleanly (explicit api_basketball)
     out, err = io.StringIO(), io.StringIO()
     code = pipeline_main(
-        ["ingest-schedule", "--league", "ncaab", "--season", "2024-2025"],
+        [
+            "ingest-schedule",
+            "--league",
+            "ncaab",
+            "--season",
+            "2024-2025",
+            "--provider",
+            "api_basketball",
+        ],
         env_settings=live_env,
         transport=transport,
         clock_fn=lambda: FIXED_NOW,
@@ -258,14 +266,22 @@ def test_t07_cli_subcommands_exit_codes_and_redaction(
     assert code == 2
     assert "HARD_CAP" in err.getvalue()
 
-    # 6. Upstream 503 on fresh DB budget -> exit 3 with secret redacted
+    # 6. Upstream 503 on fresh DB budget -> exit 3 with secret redacted (explicit api_basketball)
     err_env = _live_env(tmp_path / "upstream_err.db", limit_basket=5)
     err_transport = httpx.MockTransport(
         lambda _req: httpx.Response(503, text=f"fail {SECRET_BASKET} {SECRET_ODDS} {SECRET_GEMINI}")
     )
     out, err = io.StringIO(), io.StringIO()
     code = pipeline_main(
-        ["ingest-schedule", "--league", "ncaab", "--season", "2024-2025"],
+        [
+            "ingest-schedule",
+            "--league",
+            "ncaab",
+            "--season",
+            "2024-2025",
+            "--provider",
+            "api_basketball",
+        ],
         env_settings=err_env,
         transport=err_transport,
         clock_fn=lambda: FIXED_NOW,

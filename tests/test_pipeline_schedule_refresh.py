@@ -230,19 +230,47 @@ def test_refresh_league_schedule_mock_unsupported_and_validation(tmp_path: Path)
     assert rep_mock.games_upserted == 0
     assert len(rep_mock.warnings) == 1
 
-    # E09: EuroLeague / NCAAB in live mode -> unsupported_league, 0 API-Basketball calls
-    for cfg in (el_cfg, ncaab_cfg):
-        rep_unsup = refresh_league_schedule(
-            env_settings=_env(db_path, mock_mode=False),
-            league_config=cfg,
-            as_of_utc=FIXED_NOW,
-            days=3,
-            transport=httpx.MockTransport(lambda _r: pytest.fail("Should not hit network")),
-            clock_fn=lambda: FIXED_NOW,
+    # E09: EuroLeague in live mode -> unsupported_league, 0 API-Basketball calls
+    rep_unsup = refresh_league_schedule(
+        env_settings=_env(db_path, mock_mode=False),
+        league_config=el_cfg,
+        as_of_utc=FIXED_NOW,
+        days=3,
+        transport=httpx.MockTransport(lambda _r: pytest.fail("Should not hit network")),
+        clock_fn=lambda: FIXED_NOW,
+    )
+    assert rep_unsup.source == "unsupported_league"
+    assert rep_unsup.http_calls_made == 0
+    assert "0 API-Basketball calls" in rep_unsup.warnings[0]
+
+    # Spec 13: NCAAB now refreshes via ESPN (/mens-college-basketball, groups=50, limit=200)
+    ncaab_seen: list[tuple[str, str | None, str | None]] = []
+
+    def _ncaab_handler(request: httpx.Request) -> httpx.Response:
+        ncaab_seen.append(
+            (
+                request.url.path,
+                request.url.params.get("groups"),
+                request.url.params.get("limit"),
+            )
         )
-        assert rep_unsup.source == "unsupported_league"
-        assert rep_unsup.http_calls_made == 0
-        assert "0 API-Basketball calls" in rep_unsup.warnings[0]
+        return httpx.Response(200, text=json.dumps({"season": {"type": 2, "year": 2027}, "events": []}))
+
+    rep_ncaab = refresh_league_schedule(
+        env_settings=_env(tmp_path / "ncaab_sr.db", mock_mode=False),
+        league_config=ncaab_cfg,
+        as_of_utc=FIXED_NOW,
+        days=2,
+        start_date="2026-12-27",
+        transport=httpx.MockTransport(_ncaab_handler),
+        clock_fn=lambda: FIXED_NOW,
+    )
+    assert rep_ncaab.source == "espn_live"
+    assert rep_ncaab.http_calls_made == 2
+    assert all(
+        path.endswith("/mens-college-basketball/scoreboard") and g == "50" and lim == "200"
+        for path, g, lim in ncaab_seen
+    )
 
 
 def test_refresh_league_schedule_live_cache_hard_cap_and_503(tmp_path: Path) -> None:

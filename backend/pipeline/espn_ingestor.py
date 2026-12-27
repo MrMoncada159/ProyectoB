@@ -1,8 +1,10 @@
-"""Public ESPN NBA scoreboard and summary ingestor reusing ExternalProvider.NBA_API."""
+"""Public ESPN NBA and NCAAB scoreboard and summary ingestor reusing ExternalProvider.NBA_API."""
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import json
+import re
 
 from pydantic import ValidationError
 
@@ -37,14 +39,126 @@ from backend.pipeline.nba_bulk import normalize_nba_season
 ESPN_NBA_BASE_URL = "https://site.api.espn.com"
 ESPN_SCOREBOARD_ENDPOINT = "/apis/site/v2/sports/basketball/nba/scoreboard"
 ESPN_SUMMARY_ENDPOINT = "/apis/site/v2/sports/basketball/nba/summary"
+ESPN_NCAAB_SCOREBOARD_ENDPOINT = (
+    "/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard"
+)
+ESPN_NCAAB_SUMMARY_ENDPOINT = (
+    "/apis/site/v2/sports/basketball/mens-college-basketball/summary"
+)
+ESPN_NCAAB_GROUPS = "50"
+ESPN_NCAAB_LIMIT = 200
 HISTORICAL_IMMUTABLE_TTL_SECONDS = 2_592_000
 
+_NUMERIC_ID_RE = re.compile(r"^\d+$")
 
-def _ensure_nba_league(league_config: LeagueConfig) -> None:
-    if league_config.league_id is not LeagueId.NBA:
+
+@dataclass(frozen=True, slots=True)
+class _EspnLeagueProfile:
+    league_id: LeagueId
+    scoreboard_endpoint: str
+    summary_endpoint: str
+    extra_scoreboard_params: tuple[tuple[str, str | int], ...]
+    regulation_periods: int
+    game_id_prefix: str
+    accepted_season_types: tuple[int, ...]
+    require_d1_conference_id: bool
+
+
+_ESPN_PROFILES: dict[LeagueId, _EspnLeagueProfile] = {
+    LeagueId.NBA: _EspnLeagueProfile(
+        league_id=LeagueId.NBA,
+        scoreboard_endpoint=ESPN_SCOREBOARD_ENDPOINT,
+        summary_endpoint=ESPN_SUMMARY_ENDPOINT,
+        extra_scoreboard_params=(),
+        regulation_periods=4,
+        game_id_prefix="espn_",
+        accepted_season_types=(2,),
+        require_d1_conference_id=False,
+    ),
+    LeagueId.NCAAB: _EspnLeagueProfile(
+        league_id=LeagueId.NCAAB,
+        scoreboard_endpoint=ESPN_NCAAB_SCOREBOARD_ENDPOINT,
+        summary_endpoint=ESPN_NCAAB_SUMMARY_ENDPOINT,
+        extra_scoreboard_params=(
+            ("groups", ESPN_NCAAB_GROUPS),
+            ("limit", ESPN_NCAAB_LIMIT),
+        ),
+        regulation_periods=2,
+        game_id_prefix="espn_ncaab_",
+        accepted_season_types=(2, 3),
+        require_d1_conference_id=True,
+    ),
+}
+
+
+def _get_espn_profile(league_config: LeagueConfig) -> _EspnLeagueProfile:
+    profile = _ESPN_PROFILES.get(league_config.league_id)
+    if profile is None:
         raise UnsupportedProviderForLeagueError(
-            f"EspnStatsIngestor supports only 'nba', got {league_config.league_id.value!r}"
+            f"EspnStatsIngestor supports only 'nba' and 'ncaab', got {league_config.league_id.value!r}"
         )
+    return profile
+
+
+def _build_scoreboard_params(
+    profile: _EspnLeagueProfile,
+    day: date,
+) -> dict[str, str | int]:
+    params: dict[str, str | int] = {"dates": day.strftime("%Y%m%d")}
+    for key, value in profile.extra_scoreboard_params:
+        params[key] = value
+    return params
+
+
+def _has_nonempty_conference_id(team_obj: Mapping[str, object]) -> bool:
+    raw = team_obj.get("conferenceId")
+    if isinstance(raw, bool) or raw is None:
+        return False
+    if not isinstance(raw, (str, int)):
+        return False
+    return bool(str(raw).strip())
+
+
+def _resolve_ncaab_team_id(team_obj: Mapping[str, object], label: str) -> str:
+    raw = team_obj.get("id")
+    if isinstance(raw, bool) or raw is None:
+        raise AdapterValidationError(f"ESPN NCAAB {label} missing numeric id")
+    cleaned = str(raw).strip()
+    if not _NUMERIC_ID_RE.match(cleaned):
+        raise AdapterValidationError(
+            f"ESPN NCAAB {label} has non-numeric id {raw!r}"
+        )
+    return f"espn_ncaab_{cleaned}"
+
+
+def _resolve_ncaab_team_name(team_obj: Mapping[str, object], label: str) -> str:
+    raw_display = team_obj.get("displayName")
+    if isinstance(raw_display, str) and raw_display.strip():
+        name = raw_display.strip()
+    else:
+        raw_short = team_obj.get("shortDisplayName")
+        if isinstance(raw_short, str) and raw_short.strip():
+            name = raw_short.strip()
+        else:
+            raise AdapterValidationError(f"ESPN NCAAB {label} missing displayName")
+    if len(name) > 128:
+        raise AdapterValidationError(
+            f"ESPN NCAAB {label} displayName exceeds 128 chars: {name[:40]!r}"
+        )
+    return name
+
+
+def _resolve_espn_team_identity(
+    profile: _EspnLeagueProfile,
+    team_obj: Mapping[str, object],
+    label: str,
+) -> tuple[str, str]:
+    if profile.league_id is LeagueId.NBA:
+        canon = resolve_nba_by_espn_tricode(str(team_obj.get("abbreviation", "")))
+        return canon.api_basketball_team_id, canon.canonical_name
+    team_id = _resolve_ncaab_team_id(team_obj, label)
+    team_name = _resolve_ncaab_team_name(team_obj, label)
+    return team_id, team_name
 
 
 def _season_end_year(season: str) -> int:
@@ -133,6 +247,7 @@ def _extract_season_info(
 
 def _parse_scoreboard_event(
     *,
+    profile: _EspnLeagueProfile,
     event_raw: object,
     root: Mapping[str, object],
     season: str,
@@ -140,13 +255,13 @@ def _parse_scoreboard_event(
     fetched_at_utc: datetime,
     require_regular_season: bool,
 ) -> tuple[str, GameRecord] | None:
-    """Parse one ESPN scoreboard event; return None when cleanly filtered out by season."""
+    """Parse one ESPN scoreboard event; return None when cleanly filtered out."""
     event = _require_mapping(event_raw, "espn.event")
     s_type, s_year = _extract_season_info(event, root)
     if s_type is None:
         if require_regular_season:
             return None
-    elif s_type != 2:
+    elif s_type not in profile.accepted_season_types:
         return None
     if s_year is not None and s_year != expected_end_year:
         return None
@@ -190,8 +305,21 @@ def _parse_scoreboard_event(
 
     home_team = _require_mapping(home_comp.get("team"), "espn.home.team")
     away_team = _require_mapping(away_comp.get("team"), "espn.away.team")
-    home_canon = resolve_nba_by_espn_tricode(str(home_team.get("abbreviation", "")))
-    away_canon = resolve_nba_by_espn_tricode(str(away_team.get("abbreviation", "")))
+
+    # Clean D1 filter BEFORE strict team id/name validation so non-D1 opponents
+    # never pollute records_discarded or emit spurious malformed warnings.
+    if profile.require_d1_conference_id and not (
+        _has_nonempty_conference_id(home_team)
+        and _has_nonempty_conference_id(away_team)
+    ):
+        return None
+
+    home_team_id, home_team_name = _resolve_espn_team_identity(
+        profile, home_team, "home.team"
+    )
+    away_team_id, away_team_name = _resolve_espn_team_identity(
+        profile, away_team, "away.team"
+    )
 
     neutral_raw = comp.get("neutralSite", False)
     is_neutral = neutral_raw if isinstance(neutral_raw, bool) else False
@@ -199,11 +327,12 @@ def _parse_scoreboard_event(
     if status is GameStatus.FINAL:
         raw_period = status_obj.get("period")
         period = _parse_int_str(raw_period, "espn.status.period")
-        if period < 4:
+        if period < profile.regulation_periods:
             raise AdapterValidationError(
-                f"ESPN FINAL event {raw_event_id} has invalid period={period}"
+                f"ESPN FINAL event {raw_event_id} has invalid period={period} "
+                f"(expected >= {profile.regulation_periods})"
             )
-        overtime_periods = max(0, period - 4)
+        overtime_periods = max(0, period - profile.regulation_periods)
         home_score: int | None = _parse_int_str(home_comp.get("score"), "espn.home.score")
         away_score: int | None = _parse_int_str(away_comp.get("score"), "espn.away.score")
     else:
@@ -212,15 +341,15 @@ def _parse_scoreboard_event(
         away_score = None
 
     game = GameRecord(
-        league_id=LeagueId.NBA,
-        game_id=f"espn_{raw_event_id}",
+        league_id=profile.league_id,
+        game_id=f"{profile.game_id_prefix}{raw_event_id}",
         season=season,
         tipoff_utc=tipoff_utc,
         status=status,
-        home_team_id=home_canon.api_basketball_team_id,
-        home_team_name=home_canon.canonical_name,
-        away_team_id=away_canon.api_basketball_team_id,
-        away_team_name=away_canon.canonical_name,
+        home_team_id=home_team_id,
+        home_team_name=home_team_name,
+        away_team_id=away_team_id,
+        away_team_name=away_team_name,
         is_neutral_site=is_neutral,
         home_score=home_score,
         away_score=away_score,
@@ -238,8 +367,8 @@ def parse_espn_scoreboard_payload(
     fetched_at_utc: datetime,
     require_regular_season: bool,
 ) -> tuple[tuple[tuple[str, GameRecord], ...], list[AdapterWarning], int]:
-    """Parse ESPN NBA /scoreboard JSON, filtering season type and discarding invalid rows."""
-    _ensure_nba_league(league_config)
+    """Parse ESPN NBA/NCAAB /scoreboard JSON, filtering season/D1 and discarding invalid rows."""
+    profile = _get_espn_profile(league_config)
     expected_end_year = _season_end_year(season)
     root = _require_mapping(json.loads(payload_json), "espn.scoreboard")
     events = root.get("events")
@@ -252,6 +381,7 @@ def parse_espn_scoreboard_payload(
     for idx, event_raw in enumerate(events):
         try:
             result = _parse_scoreboard_event(
+                profile=profile,
                 event_raw=event_raw,
                 root=root,
                 season=season,
@@ -296,20 +426,31 @@ def _extract_stats_map(team_entry: Mapping[str, object]) -> dict[str, str]:
 
 def _build_box_from_espn_team(
     *,
+    profile: _EspnLeagueProfile,
     team_entry: Mapping[str, object],
     game: GameRecord,
     is_home: bool,
 ) -> TeamBoxScoreRecord:
     team_info = _require_mapping(team_entry.get("team"), "espn.summary.team")
-    canon = resolve_nba_by_espn_tricode(str(team_info.get("abbreviation", "")))
     expected_team_id = game.home_team_id if is_home else game.away_team_id
     opponent_id = game.away_team_id if is_home else game.home_team_id
     points = game.home_score if is_home else game.away_score
-    if canon.api_basketball_team_id != expected_team_id:
-        raise AdapterValidationError(
-            f"ESPN summary team {canon.espn_tricode!r} ({canon.api_basketball_team_id}) "
-            f"does not match game {game.game_id!r} expected {expected_team_id}"
-        )
+
+    if profile.league_id is LeagueId.NBA:
+        canon = resolve_nba_by_espn_tricode(str(team_info.get("abbreviation", "")))
+        if canon.api_basketball_team_id != expected_team_id:
+            raise AdapterValidationError(
+                f"ESPN summary team {canon.espn_tricode!r} ({canon.api_basketball_team_id}) "
+                f"does not match game {game.game_id!r} expected {expected_team_id}"
+            )
+    else:
+        resolved_team_id = _resolve_ncaab_team_id(team_info, "summary.team")
+        if resolved_team_id != expected_team_id:
+            raise AdapterValidationError(
+                f"ESPN summary team {resolved_team_id!r} "
+                f"does not match game {game.game_id!r} expected {expected_team_id}"
+            )
+
     if points is None:
         raise AdapterValidationError(f"FINAL game {game.game_id!r} missing score")
 
@@ -331,7 +472,7 @@ def _build_box_from_espn_team(
         raw_turnovers = stats.get("turnovers")
 
     return TeamBoxScoreRecord(
-        league_id=LeagueId.NBA,
+        league_id=profile.league_id,
         game_id=game.game_id,
         tipoff_utc=game.tipoff_utc,
         team_id=expected_team_id,
@@ -361,8 +502,13 @@ def parse_espn_summary_payload(
     league_config: LeagueConfig,
     game: GameRecord,
 ) -> tuple[TeamBoxScoreRecord, TeamBoxScoreRecord]:
-    """Parse ESPN NBA /summary JSON into validated (home_box, away_box) records."""
-    _ensure_nba_league(league_config)
+    """Parse ESPN NBA/NCAAB /summary JSON into validated (home_box, away_box) records."""
+    profile = _get_espn_profile(league_config)
+    if game.league_id is not profile.league_id:
+        raise AdapterValidationError(
+            f"ESPN summary game league mismatch: {game.league_id.value!r} != "
+            f"{profile.league_id.value!r}"
+        )
     root = _require_mapping(json.loads(payload_json), "espn.summary")
     boxscore = _require_mapping(root.get("boxscore"), "espn.summary.boxscore")
     teams = boxscore.get("teams")
@@ -388,8 +534,12 @@ def parse_espn_summary_payload(
         )
 
     try:
-        home_box = _build_box_from_espn_team(team_entry=home_entry, game=game, is_home=True)
-        away_box = _build_box_from_espn_team(team_entry=away_entry, game=game, is_home=False)
+        home_box = _build_box_from_espn_team(
+            profile=profile, team_entry=home_entry, game=game, is_home=True
+        )
+        away_box = _build_box_from_espn_team(
+            profile=profile, team_entry=away_entry, game=game, is_home=False
+        )
     except ValidationError as exc:
         raise AdapterValidationError(
             f"Invalid ESPN box score for {game.game_id!r}: {exc}"
@@ -398,7 +548,7 @@ def parse_espn_summary_payload(
 
 
 class EspnStatsIngestor:
-    """Day-by-day NBA schedule and box-score ingestor backed by ESPN public JSON endpoints."""
+    """Day-by-day NBA/NCAAB schedule and box-score ingestor backed by ESPN public JSON."""
 
     def __init__(
         self,
@@ -453,8 +603,8 @@ class EspnStatsIngestor:
         dates: Sequence[date],
         from_cache_only: bool = False,
     ) -> IngestionBatchReport:
-        """Upsert only non-FINAL NBA games from ESPN /scoreboard for the requested dates."""
-        _ensure_nba_league(league_config)
+        """Upsert only non-FINAL NBA/NCAAB games from ESPN /scoreboard for requested dates."""
+        profile = _get_espn_profile(league_config)
         unique_dates = sorted(set(dates))
         if not unique_dates:
             raise AdapterValidationError("dates must contain at least one calendar date")
@@ -467,11 +617,11 @@ class EspnStatsIngestor:
         cache_hits = 0
 
         for day in unique_dates:
-            params: dict[str, str | int] = {"dates": day.strftime("%Y%m%d")}
+            params = _build_scoreboard_params(profile, day)
             if from_cache_only:
                 cache_key, _ = SQLiteCacheStore.build_cache_key(
                     provider=ExternalProvider.NBA_API,
-                    sanitized_endpoint=ESPN_SCOREBOARD_ENDPOINT,
+                    sanitized_endpoint=profile.scoreboard_endpoint,
                     sanitized_params=params,
                 )
                 cached = self._cache_store.get_cached(cache_key)
@@ -486,7 +636,7 @@ class EspnStatsIngestor:
                         "HTTP client is required for live ESPN schedule ingestion"
                     )
                 raw = self._http_client.get_json(
-                    endpoint=ESPN_SCOREBOARD_ENDPOINT,
+                    endpoint=profile.scoreboard_endpoint,
                     params=params,
                     ttl_seconds=self._scoreboard_ttl(day, league_config),
                 )
@@ -510,18 +660,18 @@ class EspnStatsIngestor:
             non_final = [game for _eid, game in entries if game.status is not GameStatus.FINAL]
             if non_final:
                 upserted += self._stats_repo.upsert_games(
-                    league_id=LeagueId.NBA,
+                    league_id=profile.league_id,
                     games=non_final,
                 )
 
         if from_cache_only and cache_hits == 0:
             raise CacheEntryNotFoundError(
-                f"No cached ESPN /scoreboard entries found for dates "
-                f"{unique_dates[0].isoformat()}..{unique_dates[-1].isoformat()}"
+                f"No cached ESPN /scoreboard entries found for {profile.league_id.value} "
+                f"dates {unique_dates[0].isoformat()}..{unique_dates[-1].isoformat()}"
             )
 
         return IngestionBatchReport(
-            league_id=LeagueId.NBA,
+            league_id=profile.league_id,
             season=season,
             provider=ExternalProvider.NBA_API,
             from_cache_only=from_cache_only,
@@ -546,8 +696,8 @@ class EspnStatsIngestor:
         max_calls: int,
         from_cache_only: bool = False,
     ) -> IngestionBatchReport:
-        """Ingest FINAL NBA games and box scores day by day under daily hard caps."""
-        _ensure_nba_league(league_config)
+        """Ingest FINAL NBA/NCAAB games and box scores day by day under daily hard caps."""
+        profile = _get_espn_profile(league_config)
         if start_date > end_date:
             raise AdapterValidationError(
                 f"start_date {start_date.isoformat()} must be <= end_date {end_date.isoformat()}"
@@ -562,7 +712,7 @@ class EspnStatsIngestor:
         completed_ids = set(
             list_completed_game_ids_with_box_scores(
                 db_path=self._cache_store.db_path,
-                league_id=LeagueId.NBA,
+                league_id=profile.league_id,
                 season=season,
             )
         )
@@ -590,7 +740,7 @@ class EspnStatsIngestor:
                     )
                 )
                 return IngestionBatchReport(
-                    league_id=LeagueId.NBA,
+                    league_id=profile.league_id,
                     season=season,
                     provider=ExternalProvider.NBA_API,
                     from_cache_only=False,
@@ -613,11 +763,11 @@ class EspnStatsIngestor:
         for day in days:
             if stop_loop:
                 break
-            sb_params: dict[str, str | int] = {"dates": day.strftime("%Y%m%d")}
+            sb_params = _build_scoreboard_params(profile, day)
             if from_cache_only:
                 sb_key, _ = SQLiteCacheStore.build_cache_key(
                     provider=ExternalProvider.NBA_API,
-                    sanitized_endpoint=ESPN_SCOREBOARD_ENDPOINT,
+                    sanitized_endpoint=profile.scoreboard_endpoint,
                     sanitized_params=sb_params,
                 )
                 sb_cached = self._cache_store.get_cached(sb_key)
@@ -627,7 +777,7 @@ class EspnStatsIngestor:
                 sb_fetched = sb_cached.fetched_at_utc
             else:
                 if (
-                    not self._has_fresh_cache(ESPN_SCOREBOARD_ENDPOINT, sb_params)
+                    not self._has_fresh_cache(profile.scoreboard_endpoint, sb_params)
                     and network_calls_used >= budget
                 ):
                     partial = True
@@ -638,7 +788,7 @@ class EspnStatsIngestor:
                 assert self._http_client is not None
                 try:
                     raw_sb = self._http_client.get_json(
-                        endpoint=ESPN_SCOREBOARD_ENDPOINT,
+                        endpoint=profile.scoreboard_endpoint,
                         params=sb_params,
                         ttl_seconds=self._scoreboard_ttl(day, league_config),
                     )
@@ -684,7 +834,7 @@ class EspnStatsIngestor:
                 if from_cache_only:
                     sum_key, _ = SQLiteCacheStore.build_cache_key(
                         provider=ExternalProvider.NBA_API,
-                        sanitized_endpoint=ESPN_SUMMARY_ENDPOINT,
+                        sanitized_endpoint=profile.summary_endpoint,
                         sanitized_params=sum_params,
                     )
                     sum_cached = self._cache_store.get_cached(sum_key)
@@ -694,7 +844,7 @@ class EspnStatsIngestor:
                     sum_payload = sum_cached.payload_json
                 else:
                     if (
-                        not self._has_fresh_cache(ESPN_SUMMARY_ENDPOINT, sum_params)
+                        not self._has_fresh_cache(profile.summary_endpoint, sum_params)
                         and network_calls_used >= budget
                     ):
                         remaining_pending += len(finals) - idx
@@ -707,7 +857,7 @@ class EspnStatsIngestor:
                     assert self._http_client is not None
                     try:
                         raw_sum = self._http_client.get_json(
-                            endpoint=ESPN_SUMMARY_ENDPOINT,
+                            endpoint=profile.summary_endpoint,
                             params=sum_params,
                             ttl_seconds=HISTORICAL_IMMUTABLE_TTL_SECONDS,
                         )
@@ -743,7 +893,7 @@ class EspnStatsIngestor:
                         game=game,
                     )
                     self._stats_repo.upsert_game_box_scores(
-                        league_id=LeagueId.NBA,
+                        league_id=profile.league_id,
                         game=game,
                         box_scores=box_pair,
                     )
@@ -770,7 +920,7 @@ class EspnStatsIngestor:
             partial = True
 
         return IngestionBatchReport(
-            league_id=LeagueId.NBA,
+            league_id=profile.league_id,
             season=season,
             provider=ExternalProvider.NBA_API,
             from_cache_only=from_cache_only,
@@ -788,6 +938,10 @@ class EspnStatsIngestor:
 
 __all__ = [
     "ESPN_NBA_BASE_URL",
+    "ESPN_NCAAB_GROUPS",
+    "ESPN_NCAAB_LIMIT",
+    "ESPN_NCAAB_SCOREBOARD_ENDPOINT",
+    "ESPN_NCAAB_SUMMARY_ENDPOINT",
     "ESPN_SCOREBOARD_ENDPOINT",
     "ESPN_SUMMARY_ENDPOINT",
     "HISTORICAL_IMMUTABLE_TTL_SECONDS",

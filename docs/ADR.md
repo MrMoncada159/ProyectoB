@@ -618,3 +618,40 @@ Tras desplegar Spec 12 (`05189e8`) y el hotfix de `as_of_utc` (`721ac6a`), el us
 
 #### Verificación
 Casos `E01–E12` y `T01–T06` de `specs/12b-schedule-calendar-ui.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0017 — Soporte NCAAB en vivo vía ESPN (`_EspnLeagueProfile`), IDs dinámicos D1 y reutilización de `ExternalProvider.NBA_API`
+
+- **Estado:** Aceptada (2026-12-27, junto con APROBADA SPEC 13)
+- **Fecha:** 2026-12-27
+- **Spec relacionada:** `specs/13-ncaab-espn-live.md`
+
+#### Contexto
+La verificación real de solo lectura realizada el `2026-12-27` (`3` llamadas a ESPN, `0` a `The Odds API`) confirmó que los endpoints públicos de ESPN para baloncesto universitario masculino (`/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?groups=50&limit=200` y `/summary?event=<id>`) responden `HTTP 200` con `season.year=2027` (`2026-2027`): un sábado típico (`2026-12-19`) devolvió `89` partidos `STATUS_FINAL`, `21` en sede neutral (`neutralSite: true`), `periods: {2: 86, 3: 3}` (2 mitades reglamentarias de 20 min → `overtime_periods = max(0, period - 2)`), y `172` participaciones D1 con `conferenceId` frente a `6` rivales no-D1 con `conferenceId: null`. Además, `/summary?event=401921675` (*Gonzaga Bulldogs at Michigan State Spartans*, sede neutral, `74–76`) expone exactamente el mismo esquema contable que ESPN NBA y ambas entradas validaron `TeamBoxScoreRecord` (`STRICT`). Por último, `team.displayName` (`"Gonzaga Bulldogs"`) coincide carácter por carácter con el formato `"School Mascot"` de `The Odds API`, ya cubierto por `backend/odds/matcher.py` (`NFKD` + alias explícitos).
+
+#### Decisión
+1. **Reutilización de `ExternalProvider.NBA_API` y aislamiento total en `backend/pipeline/` (`Q1`):** las consultas NCAAB comparten el presupuesto diario `DAILY_NBA_API_LIMIT` bajo claves de caché SQLite disjuntas (`/apis/site/v2/sports/basketball/mens-college-basketball/...`), manteniendo **cero cambios** en Specs cerradas `01–06`, `backend/web/` (`len(py_files) == 3`), `frontend/` (`len(fe_files) == 10`), `pyproject.toml`, `.env.example` y esquema SQLite.
+2. **Fases de temporada NCAAB (`Q2`):** aceptar `season.type in (2, 3)` (temporada regular + torneos de conferencia / March Madness / NIT) rechazando exhibiciones `type == 1`, mientras NBA mantiene `season.type == 2`.
+3. **Filtro estricto División I (`Q3`):** exigir `conferenceId` presente y no vacío en **ambos** equipos en `/scoreboard` para excluir partidos frente a rivales D2/D3/NAIA limpiamente (`return None`, sin contaminar `records_discarded` ni emitir warnings espurios).
+4. **Identificadores dinámicos sin catálogo estático (`Q4`):** usar `game_id="espn_ncaab_{event_id}"`, `team_id="espn_ncaab_{team_id}"` (`^\d+$`) y `team_name = team.displayName` (fallback `shortDisplayName`), evitando mantener un catálogo cerrado de ~360 equipos D1.
+5. **Perfil por defecto `auto -> espn` y actualización de UI (`Q5`):** resolver `--league ncaab --provider auto` a `espn` en `ingest-history`, `ingest-schedule` y `daily-sync`; generalizar `infer_league_season` (preservando `infer_nba_season`); habilitar `refresh_league_schedule` (`POST /api/v1/leagues/ncaab/games/refresh`) para `ncaab` sin editar `backend/web/` ni `frontend/`; dejar `euroleague` en `api_basketball`/`unsupported_league`; y actualizar las 4 aserciones previas listadas en §6 de Spec 13 para que `euroleague` o `--provider api_basketball` sigan cubriendo esas ramas.
+6. **Carga inicial reanudable por lotes (`Q6`):** no modificar `.env.example`; poblar el histórico inicial de NCAAB en lotes (`--days` / `--max-calls`) aprovechando el TTL inmutable de `30` días y la omisión automática de `completed_ids`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Añadir `ExternalProvider.ESPN_NCAAB` en Spec 03 | Presupuesto separado por liga | Reabre `backend/adapters/` cerrada y rompe `len(ExternalProvider) == 4` | Viola aislamiento SDD (`Q1`) |
+| Mantener un catálogo estático de ~360 equipos D1 | Validación por lista cerrada | Alta fricción por ascensos/cambios de conferencia y nombres entre temporadas | `conferenceId` + ID numérico ESPN cubren D1 limpiamente (`Q3`, `Q4`) |
+| Incluir rivales D2/D3/NAIA en SQLite | Más partidos por fecha | Distorsiona Ratings/SOS/Pace al mezclar ligas de nivel distinto sin líneas en `The Odds API` | Filtro D1 estricto mejora calidad del modelo (`Q3`) |
+| Aceptar solo `season.type == 2` en NCAAB | Simetría estricta con NBA | Excluye torneos de conferencia y March Madness (`type == 3`) | `type in (2, 3)` captura toda competición oficial (`Q2`) |
+
+#### Consecuencias
+- **Positivas:** NCAAB queda operativa en vivo (`$0`) de punta a punta (ingesta, calendario en UI, entrenamiento `Student-t df=5.0` / `40 min`, ablación y auto-liquidación) con cero cambios fuera de `backend/pipeline/`, preservando `euroleague` y `nba` intactos.
+- **Negativas / costes:** un sábado pico de `80–150` partidos consume más llamadas iniciales que una jornada NBA, mitigado por lotes reanudables, caché inmutable de `30` días y omisión de `completed_ids`. Las lesiones automáticas ESPN (Spec 10) siguen siendo exclusivas de NBA.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E12` y `T01–T06` de `specs/13-ncaab-espn-live.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.

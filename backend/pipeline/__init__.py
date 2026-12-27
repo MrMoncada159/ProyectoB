@@ -70,6 +70,10 @@ from backend.pipeline.db_queries import (
 )
 from backend.pipeline.espn_ingestor import (
     ESPN_NBA_BASE_URL,
+    ESPN_NCAAB_GROUPS,
+    ESPN_NCAAB_LIMIT,
+    ESPN_NCAAB_SCOREBOARD_ENDPOINT,
+    ESPN_NCAAB_SUMMARY_ENDPOINT,
     ESPN_SCOREBOARD_ENDPOINT,
     ESPN_SUMMARY_ENDPOINT,
     HISTORICAL_IMMUTABLE_TTL_SECONDS,
@@ -102,6 +106,7 @@ from backend.pipeline.nba_bulk import (
     normalize_nba_season,
 )
 from backend.pipeline.schedule_refresh import (
+    infer_league_season,
     infer_nba_season,
     parse_schedule_date_param,
     refresh_league_schedule,
@@ -123,6 +128,10 @@ __all__ = [
     "DataLeakageError",
     "ESPN_INJURIES_ENDPOINT",
     "ESPN_NBA_BASE_URL",
+    "ESPN_NCAAB_GROUPS",
+    "ESPN_NCAAB_LIMIT",
+    "ESPN_NCAAB_SCOREBOARD_ENDPOINT",
+    "ESPN_NCAAB_SUMMARY_ENDPOINT",
     "ESPN_SCOREBOARD_ENDPOINT",
     "ESPN_SUMMARY_ENDPOINT",
     "EspnInjuriesClient",
@@ -171,6 +180,7 @@ __all__ = [
     "count_league_rows",
     "format_matchup_injury_context",
     "get_games_by_ids",
+    "infer_league_season",
     "infer_nba_season",
     "inspect_pipeline_status",
     "list_completed_game_ids_with_box_scores",

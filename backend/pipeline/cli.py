@@ -575,16 +575,16 @@ def _run_ingest_history(
     selected = str(args.provider)
     provider = (
         "espn"
-        if selected == "auto" and league_config.league_id is LeagueId.NBA
+        if selected == "auto" and league_config.league_id in (LeagueId.NBA, LeagueId.NCAAB)
         else ("api_basketball" if selected == "auto" else selected)
     )
     cache_store = SQLiteCacheStore(env.sqlite_db_path)
     stats_repo = StatsHistoryRepository(env.sqlite_db_path)
 
     if provider == "espn":
-        if league_config.league_id is not LeagueId.NBA:
+        if league_config.league_id not in (LeagueId.NBA, LeagueId.NCAAB):
             raise UnsupportedProviderForLeagueError(
-                f"espn supports only 'nba', got {league_config.league_id.value!r}"
+                f"espn supports only 'nba' and 'ncaab', got {league_config.league_id.value!r}"
             )
         start_d, end_d = _resolve_espn_date_range(
             raw_start=args.start_date,
@@ -692,16 +692,16 @@ def _run_ingest_schedule(
     selected = str(args.provider)
     provider = (
         "espn"
-        if selected == "auto" and league_config.league_id is LeagueId.NBA
+        if selected == "auto" and league_config.league_id in (LeagueId.NBA, LeagueId.NCAAB)
         else ("api_basketball" if selected == "auto" else selected)
     )
     cache_store = SQLiteCacheStore(env.sqlite_db_path)
     stats_repo = StatsHistoryRepository(env.sqlite_db_path)
 
     if provider == "espn":
-        if league_config.league_id is not LeagueId.NBA:
+        if league_config.league_id not in (LeagueId.NBA, LeagueId.NCAAB):
             raise UnsupportedProviderForLeagueError(
-                f"espn supports only 'nba', got {league_config.league_id.value!r}"
+                f"espn supports only 'nba' and 'ncaab', got {league_config.league_id.value!r}"
             )
         start_d, end_d = _resolve_espn_date_range(
             raw_start=args.start_date,

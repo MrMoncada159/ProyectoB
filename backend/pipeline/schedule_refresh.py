@@ -62,13 +62,17 @@ def parse_schedule_date_param(raw: str, flag_name: str = "date") -> date:
         ) from exc
 
 
-def infer_nba_season(
+_ESPN_REFRESH_LEAGUES: frozenset[LeagueId] = frozenset({LeagueId.NBA, LeagueId.NCAAB})
+
+
+def infer_league_season(
     *,
+    league_id: LeagueId,
     db_path: Path,
     models_dir: Path | None = None,
     reference_date: date,
 ) -> str:
-    """Infer NBA season from stored games, persisted model metadata, or UTC calendar."""
+    """Infer league season from stored games, persisted model metadata, or UTC calendar."""
     if _table_exists_ro(db_path, "games"):
         conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -79,7 +83,7 @@ def infer_nba_season(
                 ORDER BY tipoff_utc DESC, game_id DESC
                 LIMIT 1
                 """,
-                (LeagueId.NBA.value,),
+                (league_id.value,),
             ).fetchone()
         finally:
             conn.close()
@@ -89,7 +93,7 @@ def infer_nba_season(
                 return raw_season
 
     if models_dir is not None:
-        artifact_path = model_artifact_path(models_dir, LeagueId.NBA)
+        artifact_path = model_artifact_path(models_dir, league_id)
         if artifact_path.is_file():
             try:
                 payload = json.loads(artifact_path.read_text(encoding="utf-8"))
@@ -101,6 +105,21 @@ def infer_nba_season(
                     return model_season.strip()
 
     return _calendar_season(reference_date)
+
+
+def infer_nba_season(
+    *,
+    db_path: Path,
+    models_dir: Path | None = None,
+    reference_date: date,
+) -> str:
+    """Backward-compatible wrapper returning the inferred NBA season."""
+    return infer_league_season(
+        league_id=LeagueId.NBA,
+        db_path=db_path,
+        models_dir=models_dir,
+        reference_date=reference_date,
+    )
 
 
 def refresh_league_schedule(
@@ -144,12 +163,13 @@ def refresh_league_schedule(
         else models_dir
     )
     season = (
-        infer_nba_season(
+        infer_league_season(
+            league_id=league_config.league_id,
             db_path=env_settings.sqlite_db_path,
             models_dir=resolved_models_dir,
             reference_date=resolved_start,
         )
-        if league_config.league_id is LeagueId.NBA
+        if league_config.league_id in _ESPN_REFRESH_LEAGUES
         else _calendar_season(resolved_start)
     )
     start_iso = resolved_start.isoformat()
@@ -169,7 +189,7 @@ def refresh_league_schedule(
             ),
         )
 
-    if league_config.league_id is not LeagueId.NBA:
+    if league_config.league_id not in _ESPN_REFRESH_LEAGUES:
         return ScheduleRefreshReport(
             league_id=league_config.league_id,
             as_of_utc=validated_as_of,
@@ -180,7 +200,7 @@ def refresh_league_schedule(
             http_calls_made=0,
             games_upserted=0,
             warnings=(
-                f"Automatic ESPN schedule refresh is only available for NBA; "
+                f"Automatic ESPN schedule refresh is only available for NBA and NCAAB; "
                 f"showing stored {league_config.league_id.value} schedule (0 API-Basketball calls)",
             ),
         )
@@ -225,7 +245,7 @@ def refresh_league_schedule(
             partial = True
             warnings.append(active_redactor.sanitize(str(exc)))
             break
-        except ExternalAPIError as exc:
+        except (ExternalAPIError, httpx.HTTPError, OSError, RuntimeError) as exc:
             partial = True
             warnings.append(active_redactor.sanitize(str(exc)))
             break
@@ -266,6 +286,7 @@ def refresh_league_schedule(
 
 
 __all__ = [
+    "infer_league_season",
     "infer_nba_season",
     "parse_schedule_date_param",
     "refresh_league_schedule",

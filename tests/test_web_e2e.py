@@ -465,12 +465,17 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_live_lm.json()["movements"] == []
     assert r_live_lm.json()["warnings"] == []
 
-    # Spec 12b T04: euroleague and ncaab refresh return unsupported_league (0 API-Basketball calls)
-    for unsup in ("euroleague", "ncaab"):
-        r_ref_unsup = live_client.post(f"/api/v1/leagues/{unsup}/games/refresh", json={"days": 5})
-        assert r_ref_unsup.status_code == 200
-        assert r_ref_unsup.json()["source"] == "unsupported_league"
-        assert r_ref_unsup.json()["http_calls_made"] == 0
+    # Spec 12b T04 + Spec 13: euroleague remains unsupported_league; ncaab attempts ESPN and degrades safely offline
+    r_ref_el = live_client.post("/api/v1/leagues/euroleague/games/refresh", json={"days": 5})
+    assert r_ref_el.status_code == 200
+    assert r_ref_el.json()["source"] == "unsupported_league"
+    assert r_ref_el.json()["http_calls_made"] == 0
+
+    r_ref_ncaab = live_client.post("/api/v1/leagues/ncaab/games/refresh", json={"days": 2})
+    assert r_ref_ncaab.status_code == 200
+    assert r_ref_ncaab.json()["source"] == "degraded"
+    assert r_ref_ncaab.json()["partial"] is True
+    assert r_ref_ncaab.json()["http_calls_made"] == 0
 
     r_slate_live = live_client.post(
         "/api/v1/leagues/nba/analyze/slate",

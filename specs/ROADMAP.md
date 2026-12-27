@@ -31,6 +31,7 @@
 | 11 | `11-model-v2-features.md` | [x] Completada | 01, 02, 03, 03b, 08, 08b | ≥ 90 % (`backend/modeling/` y `backend/pipeline/`) |
 | 12 | `12-auto-settle-clv.md` | [x] Completada | 01–11 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 12b | `12b-schedule-calendar-ui.md` | [x] Completada | 01–12 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
+| 13 | `13-ncaab-espn-live.md` | [x] Completada | 01–12b | ≥ 90 % (`backend/pipeline/`) |
 
 ---
 
@@ -214,6 +215,17 @@
   - Cualquier llamada a `The Odds API`, `Gemini` o `API-Basketball` desde `POST /games/refresh`.
   - Exceder `days = 7` o evadir el Hard Cap `DAILY_NBA_API_LIMIT`.
   - Cambios no autorizados en Specs `01–06`, `len(py_files) != 3` en `backend/web/`, `len(fe_files) != 10` en `frontend/`, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 13 — NCAAB en Vivo vía ESPN (`specs/13-ncaab-espn-live.md`)
+- **Estado:** [x] Completada (2026-12-27 — Node v26 `31/31` [`99.33 %` líneas / `86.53 %` ramas / `99.20 %` funcs], `pytest` `220 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %`, `odds 98 %`, `gemini 99 %`, `services 94 %`, `api 95 %`, `web 92 %`, `pipeline 93 %` [`espn_ingestor.py 88 %`, `schedule_refresh.py 94 %`, `cli.py 97 %`, `daily_sync.py 91 %`], `mypy --strict` `0` issues en `80` archivos)
+- **Objetivo exacto:** habilitar el ciclo completo en vivo (`$0`) para `ncaab` vía ESPN (`/mens-college-basketball/scoreboard?groups=50&limit=200` y `/summary?event=<id>`) mediante perfiles multi-liga `_EspnLeagueProfile` en `backend/pipeline/espn_ingestor.py` (`regulation_periods=2`, `overtime_periods=max(0, period - 2)`, `season.type in (2, 3)`, filtro D1 `conferenceId` en ambos equipos, IDs dinámicos `espn_ncaab_{id}` y `team_name=displayName`), generalizar `infer_league_season` (manteniendo `infer_nba_season`), activar `refresh_league_schedule` (`POST /games/refresh`) y `--provider auto -> espn` en `ingest-history`, `ingest-schedule` y `daily-sync` para `ncaab` (dejando `euroleague` en `api_basketball`/`unsupported_league`), y validar compatibilidad offline con `train-model`/`ablate-model`/`settle-signals`, sin tocar Specs `01–06`, `backend/web/` ni `frontend/`.
+- **Dependencias:** 01–12b.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, regresión intacta de los 10 paquetes backend y Node v26 (≥ 80 %), `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 13):**
+  - Cualquier cambio requerido en Specs cerradas `01–06`, `backend/web/`, `frontend/` o el esquema SQLite.
+  - Admisión de partidos `FINAL` con `period < 2`, partidos no-D1 (`conferenceId` ausente) o identidades contables rotas en `ncaab`.
+  - Mezcla de partidos, caché o modelos entre `nba` y `ncaab`, o cualquier red abierta en `MOCK_MODE=true`.
+  - Regresión en `euroleague` o `nba`, cobertura por debajo del umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 
