@@ -6,8 +6,10 @@
 
 import { createApiClient } from "./api_client.mjs";
 import {
+  formatFriendlyApiError,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
+  renderScheduleFeedback,
   renderSimpleSignalCards,
 } from "./explainers.mjs";
 import { formatLeagueLabel, formatUtcTimestamp } from "./formatters.mjs";
@@ -54,7 +56,7 @@ function getStorageSafe(win) {
   }
 }
 
-function syncGameSelect(doc, scheduledGames, selectedGameId) {
+function syncGameSelect(doc, scheduledGames, selectedGameId, scheduleDateFilter = "") {
   const select = byId(doc, "simple-game-select");
   if (!select) {
     return;
@@ -65,7 +67,9 @@ function syncGameSelect(doc, scheduledGames, selectedGameId) {
   if (!Array.isArray(scheduledGames) || scheduledGames.length === 0) {
     const emptyOpt = doc.createElement("option");
     emptyOpt.value = "";
-    emptyOpt.textContent = "Sin partidos programados disponibles";
+    emptyOpt.textContent = scheduleDateFilter
+      ? `Sin partidos programados para ${scheduleDateFilter} (UTC)`
+      : "Sin partidos programados disponibles";
     select.appendChild(emptyOpt);
     select.disabled = true;
     return;
@@ -175,7 +179,24 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       bankrollErr.textContent = state.practiceBankrollError ?? "";
     }
 
-    syncGameSelect(doc, state.scheduledGames, state.selectedGameId);
+    const dateInput = byId(doc, "simple-schedule-date");
+    if (dateInput && dateInput.value !== state.scheduleDateFilter) {
+      dateInput.value = state.scheduleDateFilter;
+    }
+    const refreshScheduleBtn = byId(doc, "btn-refresh-schedule");
+    if (refreshScheduleBtn) {
+      refreshScheduleBtn.disabled = Boolean(state.scheduleRefreshing);
+      refreshScheduleBtn.textContent = state.scheduleRefreshing
+        ? "Actualizando..."
+        : "Actualizar calendario";
+    }
+    setHtml(
+      doc,
+      "simple-schedule-feedback",
+      renderScheduleFeedback(state.scheduleFeedback)
+    );
+
+    syncGameSelect(doc, state.scheduledGames, state.selectedGameId, state.scheduleDateFilter);
 
     const safeGate = state.leagueStatus?.go_live_gate
       ? evaluateSafeReadiness(state.leagueStatus.go_live_gate)
@@ -284,11 +305,14 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     }
     const lid = state.activeLeagueId;
     const historyFilters = { ...currentHistoryFilters(), as_of_utc: asOf };
+    const gameFilter = state.scheduleDateFilter
+      ? { date: state.scheduleDateFilter }
+      : undefined;
     const [leagueStatus, signals, metrics, scheduledResp, injuriesResp, movementsResp] = await Promise.all([
       client.getLeagueStatus(lid, asOf),
       client.listSignals(lid, historyFilters),
       client.getMetrics(lid, asOf),
-      client.listScheduledGames(lid, asOf),
+      client.listScheduledGames(lid, asOf, gameFilter),
       client.getLeagueInjuries(lid, asOf).catch(() => ({
         league_id: lid,
         source: "unavailable",
@@ -323,13 +347,7 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     try {
       await task();
     } catch (err) {
-      const errorPayload =
-        err && typeof err === "object"
-          ? {
-              errorCode: err.errorCode ?? "client_error",
-              message: err.message ?? String(err),
-            }
-          : { errorCode: "client_error", message: String(err) };
+      const errorPayload = formatFriendlyApiError(err);
       dispatch({ type: "SET_ERROR", payload: errorPayload });
     } finally {
       dispatch({ type: "SET_BUSY", payload: false });
@@ -402,6 +420,96 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
   byId(doc, "simple-game-select")?.addEventListener("change", (event) => {
     dispatch({ type: "SET_SELECTED_GAME", payload: event.target.value });
+  });
+
+  function buildRefreshFeedback(resp) {
+    const count = resp && Array.isArray(resp.games) ? resp.games.length : 0;
+    const source = resp && typeof resp.source === "string" ? resp.source : "";
+    const warnings = resp && Array.isArray(resp.warnings) ? resp.warnings : [];
+    const sourceLabel =
+      source === "espn_live"
+        ? "ESPN en vivo"
+        : source === "espn_cache"
+          ? "cache SQLite (0 llamadas)"
+          : source === "mock_fixture"
+            ? "fixtures locales (MOCK_MODE)"
+            : source === "unsupported_league"
+              ? "datos guardados (sin sincronizacion automatica para esta liga)"
+              : "modo degradado (datos locales)";
+    const tone =
+      source === "degraded" || source === "unsupported_league" || warnings.length > 0
+        ? "warn"
+        : "ok";
+    return {
+      tone,
+      text: `Calendario actualizado (${sourceLabel}): ${count} partido(s) en rango desde ${resp?.start_date ?? "hoy"} (UTC).`,
+      warnings,
+    };
+  }
+
+  async function reloadScheduledGames(dateFilter) {
+    const asOf = await ensureAsOfUtc();
+    if (!asOf) {
+      return;
+    }
+    const lid = state.activeLeagueId;
+    const resp = await client.listScheduledGames(
+      lid,
+      asOf,
+      dateFilter ? { date: dateFilter } : undefined
+    );
+    if (state.activeLeagueId !== lid) {
+      return;
+    }
+    dispatch({
+      type: "SET_SCHEDULED_GAMES",
+      payload: resp && Array.isArray(resp.games) ? resp.games : [],
+    });
+  }
+
+  byId(doc, "simple-schedule-date")?.addEventListener("change", (event) => {
+    const nextDate = typeof event.target.value === "string" ? event.target.value.trim() : "";
+    dispatch({ type: "SET_SCHEDULE_DATE", payload: nextDate });
+    dispatch({ type: "SET_SCHEDULE_FEEDBACK", payload: null });
+    void runSafe(() => reloadScheduledGames(nextDate));
+  });
+
+  byId(doc, "btn-clear-schedule-date")?.addEventListener("click", () => {
+    dispatch({ type: "SET_SCHEDULE_DATE", payload: "" });
+    dispatch({ type: "SET_SCHEDULE_FEEDBACK", payload: null });
+    void runSafe(() => reloadScheduledGames(""));
+  });
+
+  byId(doc, "btn-refresh-schedule")?.addEventListener("click", () => {
+    void runSafe(async () => {
+      const lid = state.activeLeagueId;
+      const activeDate = state.scheduleDateFilter;
+      dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: true });
+      try {
+        const resp = await client.refreshScheduledGames(lid, {
+          days: 5,
+          start_date: activeDate || null,
+        });
+        if (state.activeLeagueId !== lid) {
+          return;
+        }
+        dispatch({
+          type: "SET_SCHEDULE_FEEDBACK",
+          payload: buildRefreshFeedback(resp),
+        });
+        if (activeDate) {
+          await reloadScheduledGames(activeDate);
+        } else {
+          dispatch({
+            type: "SET_SCHEDULED_GAMES",
+            payload: resp && Array.isArray(resp.games) ? resp.games : [],
+          });
+        }
+        await refreshSystem();
+      } finally {
+        dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: false });
+      }
+    });
   });
 
   byId(doc, "btn-simple-analyze-slate")?.addEventListener("click", () => {

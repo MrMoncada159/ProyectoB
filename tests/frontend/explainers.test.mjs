@@ -4,9 +4,11 @@ import { describe, it } from "node:test";
 import {
   calculatePracticeStakeAmount,
   extractTechnicalDetails,
+  formatFriendlyApiError,
   formatLineMovementSummary,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
+  renderScheduleFeedback,
   renderSimpleSignalCards,
   summarizeMatchupInjuries,
   summarizeSignalReason,
@@ -591,5 +593,49 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     assert.equal(cardHtml.includes("<input"), false);
     assert.equal(cardHtml.includes("<textarea"), false);
     assert.equal(cardHtml.includes("<select"), false);
+  });
+
+  it("Spec 12b T05: formats friendly API errors and schedule feedback with XSS safety (E11, E12)", () => {
+    const noOdds = formatFriendlyApiError({
+      errorCode: "not_found",
+      message: "No unambiguous odds event matched game 'espn_123' in nba",
+    });
+    assert.equal(noOdds.errorCode, "sin_cuotas_disponibles");
+    assert.equal(noOdds.message.includes("aun no han abierto cuotas"), true);
+    assert.equal(typeof noOdds.hint, "string");
+
+    const hardCap = formatFriendlyApiError({
+      errorCode: "daily_hard_cap_reached",
+      message: "Daily hard cap reached",
+    });
+    assert.equal(hardCap.hint.includes("tope diario"), true);
+
+    const badDate = formatFriendlyApiError({
+      errorCode: "adapter_validation_error",
+      message: "Invalid date '2026-02-30'",
+    });
+    assert.equal(badDate.hint.includes("YYYY-MM-DD"), true);
+
+    const plain = formatFriendlyApiError({ errorCode: "other", message: "boom" });
+    assert.equal(plain.errorCode, "other");
+    assert.equal(plain.hint, null);
+
+    assert.equal(renderScheduleFeedback(null), "");
+    assert.equal(renderScheduleFeedback({ text: "   " }), "");
+    const okHtml = renderScheduleFeedback({
+      tone: "ok",
+      text: "Calendario actualizado: 5 partido(s)",
+      warnings: [],
+    });
+    assert.equal(okHtml.includes("schedule-feedback-ok"), true);
+    assert.equal(okHtml.includes("<input"), false);
+
+    const warnHtml = renderScheduleFeedback({
+      tone: "warn",
+      text: `Degradado ${XSS}`,
+      warnings: [`Aviso ${XSS}`],
+    });
+    assert.equal(warnHtml.includes("schedule-feedback-warn"), true);
+    assert.equal(warnHtml.includes("<script>"), false);
   });
 });

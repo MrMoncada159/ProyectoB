@@ -18,7 +18,7 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     assert.throws(() => createApiClient(null));
   });
 
-  it("calls all 14 /api/v1 endpoints strictly with GET or POST relative paths", async () => {
+  it("calls all 15 /api/v1 endpoints strictly with GET or POST relative paths", async () => {
     const calls = [];
     const mockFetch = async (url, options) => {
       calls.push({ url, method: options.method, body: options.body, headers: options.headers });
@@ -57,14 +57,17 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     await api.listScheduledGames("nba", "2027-07-17T16:00:00Z");
     await api.listScheduledGames("euroleague");
     await api.listScheduledGames("ncaab", "   ");
+    await api.listScheduledGames("nba", "2027-07-17T16:00:00Z", { date: "2027-07-18" });
+    await api.listScheduledGames("nba", "2027-07-17T16:00:00Z", { days: 5 });
     await api.getLeagueInjuries("nba", "2027-07-17T16:00:00Z");
     await api.getLeagueInjuries("euroleague");
     await api.getLeagueInjuries("ncaab", "");
     await api.getLeagueLineMovements("nba", "2027-07-17T16:00:00Z");
     await api.getLeagueLineMovements("euroleague");
     await api.getLeagueLineMovements("ncaab", "   ");
+    await api.refreshScheduledGames("nba", { days: 5, start_date: null });
 
-    assert.equal(calls.length, 20);
+    assert.equal(calls.length, 23);
     for (const call of calls) {
       assert.equal(call.url.startsWith("/api/v1/"), true);
       assert.equal(call.method === "GET" || call.method === "POST", true);
@@ -85,12 +88,16 @@ describe("T03 — api_client.mjs (E07, E09, E10)", () => {
     assert.equal(calls[11].url.includes("/api/v1/leagues/nba/games?as_of_utc="), true);
     assert.equal(calls[12].url, "/api/v1/leagues/euroleague/games");
     assert.equal(calls[13].url, "/api/v1/leagues/ncaab/games");
-    assert.equal(calls[14].url.includes("/api/v1/leagues/nba/injuries?as_of_utc="), true);
-    assert.equal(calls[15].url, "/api/v1/leagues/euroleague/injuries");
-    assert.equal(calls[16].url, "/api/v1/leagues/ncaab/injuries");
-    assert.equal(calls[17].url.includes("/api/v1/leagues/nba/line-movements?as_of_utc="), true);
-    assert.equal(calls[18].url, "/api/v1/leagues/euroleague/line-movements");
-    assert.equal(calls[19].url, "/api/v1/leagues/ncaab/line-movements");
+    assert.equal(calls[14].url.includes("date=2027-07-18"), true);
+    assert.equal(calls[15].url.includes("days=5"), true);
+    assert.equal(calls[16].url.includes("/api/v1/leagues/nba/injuries?as_of_utc="), true);
+    assert.equal(calls[17].url, "/api/v1/leagues/euroleague/injuries");
+    assert.equal(calls[18].url, "/api/v1/leagues/ncaab/injuries");
+    assert.equal(calls[19].url.includes("/api/v1/leagues/nba/line-movements?as_of_utc="), true);
+    assert.equal(calls[20].url, "/api/v1/leagues/euroleague/line-movements");
+    assert.equal(calls[21].url, "/api/v1/leagues/ncaab/line-movements");
+    assert.equal(calls[22].url, "/api/v1/leagues/nba/games/refresh");
+    assert.equal(calls[22].method, "POST");
   });
 
   it("parses JSON ErrorResponse, detail fallback, and non-JSON error responses (E09, E10)", async () => {

@@ -495,5 +495,9 @@ export function renderErrorBanner(error) {
   const code = typeof error.errorCode === "string" ? error.errorCode : "error";
   const message =
     typeof error.message === "string" ? error.message : String(error);
-  return `<div class="banner banner-error" role="alert"><strong>${escapeHtml(code)}</strong>: ${escapeHtml(message)}</div>`;
+  const hintHtml =
+    typeof error.hint === "string" && error.hint.trim()
+      ? `<div class="error-hint">${escapeHtml(error.hint.trim())}</div>`
+      : "";
+  return `<div class="banner banner-error" role="alert"><strong>${escapeHtml(code)}</strong>: ${escapeHtml(message)}${hintHtml}</div>`;
 }

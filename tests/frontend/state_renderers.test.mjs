@@ -416,8 +416,9 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     assert.equal(metricsHtml.includes("50%–60%"), true);
 
     assert.equal(renderErrorBanner(null), "");
-    const errHtml = renderErrorBanner({ errorCode: "boom", message: XSS });
+    const errHtml = renderErrorBanner({ errorCode: "boom", message: XSS, hint: `Tip ${XSS}` });
     assert.equal(errHtml.includes("boom"), true);
+    assert.equal(errHtml.includes("error-hint"), true);
     assert.equal(errHtml.includes("<script>"), false);
   });
 
@@ -573,10 +574,22 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
       },
     });
     assert.equal(Object.hasOwn(state.lineMovementsBySignalId, "11"), true);
+    state = reduceState(state, { type: "SET_SCHEDULE_DATE", payload: " 2026-12-27 " });
+    state = reduceState(state, { type: "SET_SCHEDULE_REFRESHING", payload: true });
+    state = reduceState(state, {
+      type: "SET_SCHEDULE_FEEDBACK",
+      payload: { tone: "ok", text: "Actualizado", warnings: [] },
+    });
+    assert.equal(state.scheduleDateFilter, "2026-12-27");
+    assert.equal(state.scheduleRefreshing, true);
+    assert.equal(state.scheduleFeedback.text, "Actualizado");
     const switched = reduceState(state, { type: "SELECT_LEAGUE", payload: "ncaab" });
     assert.equal(switched.scheduledGames.length, 0);
     assert.equal(Object.keys(switched.gamesById).length, 0);
     assert.equal(switched.selectedGameId, "");
+    assert.equal(switched.scheduleDateFilter, "");
+    assert.equal(switched.scheduleRefreshing, false);
+    assert.equal(switched.scheduleFeedback, null);
     assert.equal(switched.injuriesReport, null);
     assert.equal(Object.keys(switched.injuriesByTeamId).length, 0);
     assert.equal(Object.keys(switched.lineMovementsBySignalId).length, 0);

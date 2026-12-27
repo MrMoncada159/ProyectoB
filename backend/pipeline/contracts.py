@@ -509,6 +509,39 @@ class DailySyncReport(BaseModel):
     warnings: tuple[str, ...] = ()
 
 
+class RefreshScheduleRequest(BaseModel):
+    """Strict request DTO for POST /api/v1/leagues/{league_id}/games/refresh."""
+
+    model_config = STRICT
+
+    days: int = Field(default=5, ge=1, le=7)
+    start_date: str | None = Field(default=None, min_length=10, max_length=10)
+
+
+class ScheduleRefreshReport(BaseModel):
+    """Outcome of an explicit bounded schedule refresh from ESPN or safe fallback."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    season: str = Field(min_length=4, max_length=32)
+    source: Literal[
+        "espn_live",
+        "espn_cache",
+        "mock_fixture",
+        "unsupported_league",
+        "degraded",
+    ]
+    start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    days_requested: int = Field(ge=1, le=7)
+    http_calls_made: int = Field(ge=0, le=7)
+    games_upserted: int = Field(ge=0)
+    hard_cap_blocked: bool = False
+    partial: bool = False
+    warnings: tuple[str, ...] = ()
+
+
 __all__ = [
     "AblationReport",
     "AblationVariantResult",
@@ -528,6 +561,8 @@ __all__ = [
     "PlayerInjuryRecord",
     "PromotionDecision",
     "ProviderQuotaStatus",
+    "RefreshScheduleRequest",
+    "ScheduleRefreshReport",
     "SignalLineMovement",
     "SignalSettlementItem",
     "TeamInjuryReport",

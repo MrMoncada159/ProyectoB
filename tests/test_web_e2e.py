@@ -387,6 +387,23 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert client.get("/api/v1/leagues/unknown/games").status_code == 404
     assert client.get("/api/v1/leagues/nba/games?as_of_utc=2027-07-17T16:00:00").status_code == 422
     assert client.get("/api/v1/leagues/nba/games?as_of_utc=not-a-date").status_code == 422
+    # Spec 12b T01: date/days filtering, mutual exclusion, invalid dates, and bounds
+    assert client.get("/api/v1/leagues/nba/games?date=2027-07-17&days=3").status_code == 422
+    assert client.get("/api/v1/leagues/nba/games?date=2026-02-30").status_code == 422
+    assert client.get("/api/v1/leagues/nba/games?days=0").status_code == 422
+    assert client.get("/api/v1/leagues/nba/games?days=8").status_code == 422
+    r_date = client.get("/api/v1/leagues/nba/games?date=2027-07-17")
+    assert r_date.status_code == 200
+    assert r_date.json()["date_filter"] == "2027-07-17"
+    r_days = client.get("/api/v1/leagues/nba/games?days=3")
+    assert r_days.status_code == 200
+    assert r_days.json()["days_filter"] == 3
+    # Spec 12b T02: POST /games/refresh in MOCK_MODE=true returns mock_fixture (0 network)
+    r_ref_mock = client.post("/api/v1/leagues/nba/games/refresh", json={"days": 5})
+    assert r_ref_mock.status_code == 200
+    assert r_ref_mock.json()["source"] == "mock_fixture"
+    assert r_ref_mock.json()["http_calls_made"] == 0
+    assert client.post("/api/v1/leagues/unknown/games/refresh").status_code == 404
 
     # Spec 12 T07: GET /leagues/{id}/line-movements validation errors and zero outbound network
     assert client.get("/api/v1/leagues/unknown/line-movements").status_code == 404
@@ -447,6 +464,13 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_live_lm.status_code == 200
     assert r_live_lm.json()["movements"] == []
     assert r_live_lm.json()["warnings"] == []
+
+    # Spec 12b T04: euroleague and ncaab refresh return unsupported_league (0 API-Basketball calls)
+    for unsup in ("euroleague", "ncaab"):
+        r_ref_unsup = live_client.post(f"/api/v1/leagues/{unsup}/games/refresh", json={"days": 5})
+        assert r_ref_unsup.status_code == 200
+        assert r_ref_unsup.json()["source"] == "unsupported_league"
+        assert r_ref_unsup.json()["http_calls_made"] == 0
 
     r_slate_live = live_client.post(
         "/api/v1/leagues/nba/analyze/slate",

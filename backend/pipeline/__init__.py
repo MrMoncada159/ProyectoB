@@ -40,6 +40,8 @@ from backend.pipeline.contracts import (
     PlayerInjuryRecord,
     PromotionDecision,
     ProviderQuotaStatus,
+    RefreshScheduleRequest,
+    ScheduleRefreshReport,
     SignalLineMovement,
     SignalSettlementItem,
     TeamInjuryReport,
@@ -99,6 +101,11 @@ from backend.pipeline.nba_bulk import (
     NbaLeagueGameLogIngestor,
     normalize_nba_season,
 )
+from backend.pipeline.schedule_refresh import (
+    infer_nba_season,
+    parse_schedule_date_param,
+    refresh_league_schedule,
+)
 from backend.pipeline.settlement_sync import auto_settle_league_signals
 from backend.pipeline.trainer import train_and_persist_league_model
 
@@ -146,6 +153,8 @@ __all__ = [
     "PlayerInjuryRecord",
     "PromotionDecision",
     "ProviderQuotaStatus",
+    "RefreshScheduleRequest",
+    "ScheduleRefreshReport",
     "SignalLineMovement",
     "SignalSettlementItem",
     "TeamInjuryReport",
@@ -162,6 +171,7 @@ __all__ = [
     "count_league_rows",
     "format_matchup_injury_context",
     "get_games_by_ids",
+    "infer_nba_season",
     "inspect_pipeline_status",
     "list_completed_game_ids_with_box_scores",
     "list_final_games_missing_box_scores",
@@ -178,7 +188,9 @@ __all__ = [
     "parse_espn_scoreboard_payload",
     "parse_espn_summary_injuries_payload",
     "parse_espn_summary_payload",
+    "parse_schedule_date_param",
     "persist_model_artifact",
+    "refresh_league_schedule",
     "resolve_nba_by_api_basketball_id",
     "resolve_nba_by_espn_team_id",
     "resolve_nba_by_espn_tricode",

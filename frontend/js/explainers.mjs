@@ -984,3 +984,68 @@ export function renderGlossaryAccordion() {
   ).join("");
   return `<div class="glossary-list">${items}</div>`;
 }
+
+/**
+ * Translate technical API errors into plain-Spanish guidance without altering data.
+ */
+export function formatFriendlyApiError(error) {
+  const errorCode =
+    error && typeof error === "object" && typeof error.errorCode === "string" && error.errorCode
+      ? error.errorCode
+      : "client_error";
+  const message =
+    error && typeof error === "object" && typeof error.message === "string"
+      ? error.message
+      : String(error ?? "Error desconocido.");
+
+  if (
+    errorCode === "not_found" &&
+    /no unambiguous odds event matched game/i.test(message)
+  ) {
+    return Object.freeze({
+      errorCode: "sin_cuotas_disponibles",
+      message: "Las casas de apuestas aun no han abierto cuotas para este partido futuro.",
+      hint: "Es normal cuando faltan varios dias para el partido. Prueba de nuevo mas cerca del inicio (12-24 h antes) o selecciona un partido de hoy.",
+    });
+  }
+  if (errorCode === "daily_hard_cap_reached") {
+    return Object.freeze({
+      errorCode,
+      message,
+      hint: "Se alcanzo el tope diario de consultas de la API. Puedes seguir revisando datos cacheados o intentar manana (UTC).",
+    });
+  }
+  if (
+    errorCode === "adapter_validation_error" &&
+    /(date|days)/i.test(message)
+  ) {
+    return Object.freeze({
+      errorCode,
+      message,
+      hint: "Verifica que la fecha tenga formato YYYY-MM-DD (UTC) y que el rango sea de 1 a 7 dias.",
+    });
+  }
+  return Object.freeze({ errorCode, message, hint: null });
+}
+
+/**
+ * XSS-safe status banner for the Step 2 schedule refresh action (zero inputs).
+ */
+export function renderScheduleFeedback(feedback) {
+  if (!feedback || typeof feedback !== "object" || typeof feedback.text !== "string" || !feedback.text.trim()) {
+    return "";
+  }
+  const toneClass =
+    feedback.tone === "warn"
+      ? "schedule-feedback-warn"
+      : feedback.tone === "ok"
+        ? "schedule-feedback-ok"
+        : "";
+  const warnings = Array.isArray(feedback.warnings)
+    ? feedback.warnings.filter((w) => typeof w === "string" && w.trim())
+    : [];
+  const warnList = warnings.length
+    ? `<ul class="schedule-feedback-list">${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+    : "";
+  return `<div class="${toneClass}"><span>${escapeHtml(feedback.text)}</span>${warnList}</div>`;
+}

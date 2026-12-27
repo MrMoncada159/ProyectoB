@@ -58,6 +58,17 @@
           <span class="step-pill">Paso 2</span>
           <h2 id="heading-step-2">Analiza los partidos</h2>
         </div>
+        <div class="schedule-bar" role="group" aria-label="Calendario de partidos futuros">
+          <div class="field schedule-date-field">
+            <label for="simple-schedule-date">Fecha (UTC)</label>
+            <input type="date" id="simple-schedule-date" name="schedule_date" autocomplete="off">
+          </div>
+          <div class="schedule-actions">
+            <button type="button" id="btn-clear-schedule-date" class="btn-secondary">Todos los proximos</button>
+            <button type="button" id="btn-refresh-schedule" class="btn-secondary">Actualizar calendario</button>
+          </div>
+        </div>
+        <div id="simple-schedule-feedback" class="schedule-feedback" aria-live="polite"></div>
         <div class="simple-analyze-grid">
           <div class="field">
             <label for="simple-game-select">Partido programado</label>

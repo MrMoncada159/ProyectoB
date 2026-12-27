@@ -28,6 +28,9 @@ export function createInitialState() {
     scheduledGames: Object.freeze([]),
     gamesById: Object.freeze({}),
     selectedGameId: "",
+    scheduleDateFilter: "",
+    scheduleRefreshing: false,
+    scheduleFeedback: null,
     injuriesReport: null,
     injuriesByTeamId: Object.freeze({}),
     lineMovementsBySignalId: Object.freeze({}),
@@ -263,6 +266,25 @@ export function reduceState(state, action) {
         selectedGameId: typeof payload === "string" ? payload : "",
       });
 
+    case "SET_SCHEDULE_DATE":
+      return Object.freeze({
+        ...state,
+        scheduleDateFilter: typeof payload === "string" ? payload.trim() : "",
+      });
+
+    case "SET_SCHEDULE_REFRESHING":
+      return Object.freeze({
+        ...state,
+        scheduleRefreshing: Boolean(payload),
+      });
+
+    case "SET_SCHEDULE_FEEDBACK":
+      return Object.freeze({
+        ...state,
+        scheduleFeedback:
+          payload && typeof payload === "object" ? Object.freeze({ ...payload }) : null,
+      });
+
     case "SET_INJURIES": {
       const report = payload && typeof payload === "object" ? payload : null;
       return Object.freeze({
@@ -313,6 +335,9 @@ export function reduceState(state, action) {
         scheduledGames: Object.freeze([]),
         gamesById: Object.freeze({}),
         selectedGameId: "",
+        scheduleDateFilter: "",
+        scheduleRefreshing: false,
+        scheduleFeedback: null,
         injuriesReport: null,
         injuriesByTeamId: Object.freeze({}),
         lineMovementsBySignalId: Object.freeze({}),

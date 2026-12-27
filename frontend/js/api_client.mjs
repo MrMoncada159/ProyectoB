@@ -1,5 +1,5 @@
 /**
- * Relative-origin REST client covering strictly the 14 /api/v1 endpoints.
+ * Relative-origin REST client covering strictly the 15 /api/v1 endpoints.
  * Only GET and POST verbs are permitted (zero mutating edit/remove verbs).
  */
 
@@ -187,8 +187,12 @@ export function createApiClient(fetchImpl) {
     },
 
     // 12. GET /api/v1/leagues/{league_id}/games
-    listScheduledGames(leagueId, asOfUtc = undefined) {
-      const qs = buildQuery({ as_of_utc: asOfUtc });
+    listScheduledGames(leagueId, asOfUtc = undefined, filter = undefined) {
+      const qs = buildQuery({
+        as_of_utc: asOfUtc,
+        date: filter && typeof filter === "object" ? filter.date : undefined,
+        days: filter && typeof filter === "object" ? filter.days : undefined,
+      });
       return requestJson(
         "GET",
         `/api/v1/leagues/${encodeSegment(leagueId)}/games${qs}`
@@ -210,6 +214,15 @@ export function createApiClient(fetchImpl) {
       return requestJson(
         "GET",
         `/api/v1/leagues/${encodeSegment(leagueId)}/line-movements${qs}`
+      );
+    },
+
+    // 15. POST /api/v1/leagues/{league_id}/games/refresh
+    refreshScheduledGames(leagueId, payload = {}) {
+      return requestJson(
+        "POST",
+        `/api/v1/leagues/${encodeSegment(leagueId)}/games/refresh`,
+        payload && typeof payload === "object" ? payload : {}
       );
     },
   });

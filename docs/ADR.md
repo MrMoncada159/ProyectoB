@@ -582,3 +582,39 @@ Con el pipeline en vivo y el modelo `v2` (`nba-ridge-logsigma-v2-9896696c35ef`) 
 
 #### Verificación
 Casos `E01–E16` y `T01–T07` de `specs/12-auto-settle-clv.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0016 — Calendario de partidos futuros (UTC), sincronización explícita ESPN desde UI (`POST /games/refresh`) y traducción amigable de partidos sin cuotas
+
+- **Estado:** Aceptada (2026-12-26, junto con APROBADA SPEC 12B)
+- **Fecha:** 2026-12-26
+- **Spec relacionada:** `specs/12b-schedule-calendar-ui.md`
+
+#### Contexto
+Tras desplegar Spec 12 (`05189e8`) y el hotfix de `as_of_utc` (`721ac6a`), el usuario solo podía consultar en **Modo Simple** los partidos futuros previamente descargados por CLI (`ingest-schedule`), sin poder filtrar por fecha ni refrescar la cartelera desde el navegador. Además, al seleccionar un partido programado con varios días de anticipación, la ausencia de cuotas abiertas en `The Odds API` devolvía un `404 not_found` técnico poco claro para un usuario no experto. Se requiere añadir navegación de calendario y sincronización bajo demanda desde ESPN (`$0`) manteniendo intactas Specs `01–06`, CSP `'self'`, `len(py_files) == 3`, `len(fe_files) == 10` y el bloqueo absoluto de red en `MOCK_MODE=true`.
+
+#### Decisión
+1. **Ventana por defecto `days = 5` (API `1..7`) (`Q1`):** el botón *"Actualizar calendario"* solicita `days = 5` días a partir de `start_date` (o hoy UTC), acotado estrictamente en backend a `[1, 7]` para cubrir casi una semana NBA con `<= 5` llamadas a ESPN (`0` si ya están cacheadas en SQLite).
+2. **Inferencia determinista de temporada NBA (`Q2`):** `infer_nba_season(...)` lee la temporada más reciente registrada para `nba` en `games` de `data/engine.db` (o en el modelo persistido `data/models/nba.json` si aún no hay partidos), y solo si ambos faltan aplica la regla determinista `YYYY-(YYYY+1)` si `mes >= 8`, sino `(YYYY-1)-YYYY`.
+3. **Protección de cuota para `euroleague` y `ncaab` (`Q3`):** en `MOCK_MODE=false`, `POST /api/v1/leagues/{league_id}/games/refresh` devuelve `source="unsupported_league"` con `0` llamadas a `API-Basketball` y los partidos ya guardados en SQLite + aviso claro.
+4. **Convención UTC estricta y claridad en UI (`Q4`):** el selector nativo `<input type="date">` en Paso 2 de Modo Simple filtra días calendario **UTC** con etiqueta visible `Fecha (UTC)`, alineado con `as_of_utc` y Constitución §2, mostrando fecha/hora exactas en cada opción del desplegable. Un helper puro `formatFriendlyApiError(error)` traduce `404 not_found` (*`No unambiguous odds event matched game`*) a un aviso en español indicando que las casas aún no abrieron líneas para ese partido futuro.
+5. **Aislamiento arquitectónico (`Q5`):** toda la lógica de sincronización y degradación reside en el módulo aditivo `backend/pipeline/schedule_refresh.py` (+ contratos `STRICT` en `backend/pipeline/contracts.py` y re-exports en `backend/pipeline/__init__.py`). El filtrado `date`/`days` en `GET /api/v1/leagues/{league_id}/games` y el endpoint `POST /api/v1/leagues/{league_id}/games/refresh` se registran directamente en `backend/web/app.py` (`len(py_files) == 3`), manteniendo `len(fe_files) == 10` y **cero cambios** en Specs `01–06`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Refrescar automáticamente ESPN al abrir `/` | Datos siempre frescos sin clic | Consume cuota diaria inesperadamente en cada recarga y añade latencia al arranque | El refresco explícito con botón protege el Hard Cap y mantiene `/` instantáneo |
+| Invocar `API-Basketball` desde `POST /games/refresh` para Euroliga/NCAAB | Unifica el botón para las 3 ligas | Arriesga agotar el plan gratuito / fallar por temporadas bloqueadas | `source="unsupported_league"` preserva cuota y comunica con claridad (`Q3`) |
+| Usar zona horaria local del navegador en `<input type="date">` | Coincide con la fecha local del usuario | Diverge de `as_of_utc`, SQLite y los endpoints UTC, dificultando trazabilidad y tests deterministas | UTC estricto con etiqueta `Fecha (UTC)` mantiene coherencia constitucional (`Q4`) |
+| Incorporar librería de calendario JS externa | Vistas mensuales avanzadas | Rompe CSP `'self'`, añade dependencias/bundlers y viola `len(fe_files) == 10` | `<input type="date">` nativo cubre el caso sin dependencias |
+
+#### Consecuencias
+- **Positivas:** exploración y actualización del calendario de 1–7 días desde la UI sin terminal, `$0` de coste adicional (cero llamadas a `The Odds API`/`Gemini`/`API-Basketball`), degradación segura ante Hard Cap o fallos de ESPN, mensajes amigables en español para partidos futuros sin cuotas y cero regresiones sobre Specs `01–12`.
+- **Negativas / costes:** el usuario debe recordar que los partidos nocturnos NBA en América pueden caer en el día calendario UTC siguiente (mitigado por la etiqueta `Fecha (UTC)` y la fecha/hora completa en cada opción del desplegable).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §2, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E12` y `T01–T06` de `specs/12b-schedule-calendar-ui.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.

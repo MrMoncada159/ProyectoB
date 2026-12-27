@@ -1059,6 +1059,62 @@ summary:focus-visible {
   border-color: #64748b;
 }
 
+.schedule-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.75rem;
+}
+
+.schedule-date-field {
+  min-width: 185px;
+  flex: 0 1 220px;
+}
+
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.schedule-feedback {
+  margin-bottom: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.schedule-feedback-ok {
+  background: var(--ok-bg);
+  border: 1px solid var(--ok);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  color: #d1fae5;
+}
+
+.schedule-feedback-warn {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  color: #fef3c7;
+}
+
+.schedule-feedback-list {
+  margin: 0.3rem 0 0 1.15rem;
+  padding: 0;
+  font-size: 0.8rem;
+}
+
+.error-hint {
+  margin-top: 0.3rem;
+  font-size: 0.84rem;
+  color: #fecaca;
+}
+
 @media (max-width: 640px) {
   .app-header {
     padding: 0.85rem 1rem;
@@ -1085,7 +1141,9 @@ summary:focus-visible {
     flex-direction: column;
   }
   .simple-actions button,
-  .bankroll-row button {
+  .bankroll-row button,
+  .schedule-actions,
+  .schedule-actions button {
     width: 100%;
   }
   .kv-grid {

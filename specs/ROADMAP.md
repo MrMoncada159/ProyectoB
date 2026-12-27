@@ -30,6 +30,7 @@
 | 10 | `10-espn-injuries.md` | [x] Completada | 01–09 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 11 | `11-model-v2-features.md` | [x] Completada | 01, 02, 03, 03b, 08, 08b | ≥ 90 % (`backend/modeling/` y `backend/pipeline/`) |
 | 12 | `12-auto-settle-clv.md` | [x] Completada | 01–11 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
+| 12b | `12b-schedule-calendar-ui.md` | [x] Completada | 01–12 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 
 ---
 
@@ -202,6 +203,17 @@
   - Más de `1` llamada HTTP a `The Odds API` por liga en `capture-closing-odds`, red abierta en `MOCK_MODE=true`, uso de cuotas post-tipoff como cierre o fabricación de `CLV%` sintético.
   - Cambios no autorizados en Specs `01–06`, `len(py_files) != 3` en `backend/web/` o `len(fe_files) != 10` en `frontend/`.
   - Cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 12b — Calendario de Partidos Futuros y Actualización desde la UI (`specs/12b-schedule-calendar-ui.md`)
+- **Estado:** [x] Completada (2026-12-26 — Node v26 `31/31` [`99.33 %` líneas / `86.53 %` ramas / `99.20 %` funcs], `pytest` `215 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %`, `odds 98 %`, `gemini 99 %`, `services 94 %`, `api 95 %`, `web 92 %` [`app.py 99 %`], `pipeline 93 %` [`schedule_refresh.py 94 %`, `contracts.py 95 %`], `mypy --strict` `0` issues en `80` archivos)
+- **Objetivo exacto:** añadir filtrado read-only (`date=YYYY-MM-DD` o `days=1..7`, `0` red) en `GET /api/v1/leagues/{league_id}/games`, endpoint explícito `POST /api/v1/leagues/{league_id}/games/refresh` respaldado por `backend/pipeline/schedule_refresh.py` (`days=5` por defecto en UI, `1..7` en API, inferencia automática de `season` NBA, `source="unsupported_league"` para `euroleague`/`ncaab` sin gastar `API-Basketball`, bloqueo de red en `MOCK_MODE=true` devolviendo fixtures locales y degradación segura ante Hard Cap/fallos ESPN), selector `<input type="date">` (`Fecha (UTC)`) + botón **"Actualizar calendario"** en Paso 2 de Modo Simple y mensajes amigables en español ante partidos futuros sin cuotas en `The Odds API`, manteniendo `len(py_files) == 3`, `len(fe_files) == 10` y cero cambios en Specs `01–06`.
+- **Dependencias:** 01–12.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, ≥ 85 % en `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 12b):**
+  - Cualquier llamada HTTP en `GET /games` o en `MOCK_MODE=true`.
+  - Cualquier llamada a `The Odds API`, `Gemini` o `API-Basketball` desde `POST /games/refresh`.
+  - Exceder `days = 7` o evadir el Hard Cap `DAILY_NBA_API_LIMIT`.
+  - Cambios no autorizados en Specs `01–06`, `len(py_files) != 3` en `backend/web/`, `len(fe_files) != 10` en `frontend/`, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 
