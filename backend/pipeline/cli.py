@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 import json
 import logging
+import math
 from pathlib import Path
 import sys
 from typing import TextIO
@@ -47,6 +48,7 @@ from backend.pipeline.closing_odds import capture_closing_odds_for_league
 from backend.pipeline.contracts import (
     AblationReport,
     AutoSettleReport,
+    BlendEvaluationReport,
     ClosingOddsCaptureReport,
     DailySyncReport,
     IngestionBatchReport,
@@ -71,6 +73,7 @@ from backend.pipeline.exceptions import (
     PipelineError,
     WalkForwardInsufficientDataError,
 )
+from backend.pipeline.market_sanity import evaluate_market_blend
 from backend.pipeline.model_store import load_persisted_model, model_artifact_path
 from backend.pipeline.nba_bulk import NbaLeagueGameLogIngestor
 from backend.pipeline.settlement_sync import auto_settle_league_signals
@@ -100,6 +103,33 @@ def _parse_families_arg(raw: str | None) -> tuple[FeatureFamily, ...]:
             raise ValueError(f"Duplicate feature family in --families: {token!r}")
         parsed.append(family)
     return tuple(f for f in CANONICAL_FAMILY_ORDER if f in parsed)
+
+
+def _parse_alpha_grid_arg(raw: str | None) -> tuple[float, ...] | None:
+    if raw is None or not raw.strip():
+        return None
+    values: list[float] = []
+    seen: set[float] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            num = float(token)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid --alpha-spread-grid value {token!r}; expected finite numbers"
+            ) from exc
+        if not math.isfinite(num) or not (0.0 <= num <= 10_000.0):
+            raise ValueError(
+                f"--alpha-spread-grid entry must lie in [0.0, 10000.0], got {num!r}"
+            )
+        if num not in seen:
+            seen.add(num)
+            values.append(num)
+    if not values:
+        raise ValueError("--alpha-spread-grid must contain at least one number")
+    return tuple(values)
 
 
 def _install_pipeline_redactor(redactor: SecretRedactor) -> None:
@@ -213,10 +243,25 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_RECENCY_HALF_LIFE_GAMES,
     )
+    p_ablate.add_argument(
+        "--alpha-spread-grid",
+        default=None,
+        help="Malla opcional de ridge_alpha_spread separada por coma (ej: 25,50,100).",
+    )
     p_ablate.add_argument("--promote-best", action="store_true")
     p_ablate.add_argument("--db", type=Path, default=None)
     p_ablate.add_argument("--models-dir", type=Path, default=None)
     p_ablate.add_argument("--json", dest="json_sub", action="store_true")
+
+    p_blend = sub.add_parser(
+        "evaluate-blend",
+        help="Evaluacion offline solo lectura de pesos de blending frente al mercado.",
+    )
+    p_blend.add_argument("--league", required=True, choices=_LEAGUE_CHOICES)
+    p_blend.add_argument("--as-of-utc", default=None)
+    p_blend.add_argument("--max-sane-ev-pct", type=float, default=None)
+    p_blend.add_argument("--db", type=Path, default=None)
+    p_blend.add_argument("--json", dest="json_sub", action="store_true")
 
     p_status = sub.add_parser(
         "status",
@@ -404,16 +449,55 @@ def _format_ablation_text(report: AblationReport) -> str:
         f"as_of={report.evaluation_as_of_utc.isoformat()} "
         f"mejor={report.best_candidate_variant or 'ninguno'} "
         f"promovido={report.promotion.promoted}",
-        "Variante               | Feat(S/T) | dNLL_S   | dNLL_T   | dNLL_Tot | dCRPS_Tot | Base | v1",
+        "Variante               | Feat(S/T) | dNLL_S   | dNLL_T   | dNLL_Tot | dCRPS_Tot | std(mu) | cal_slp | Base | v1",
     ]
     for var in report.variants:
+        std_str = "  n/a " if var.spread_oos_mu_std is None else f"{var.spread_oos_mu_std:>6.2f}"
+        slp_str = (
+            "  n/a "
+            if var.spread_calibration_slope is None
+            else f"{var.spread_calibration_slope:>6.2f}"
+        )
         lines.append(
             f"{var.name:<22} | {var.n_features_spread:>2}/{var.n_features_total:<2}     | "
             f"{var.spread_nll_delta_vs_v1:>+8.5f} | {var.total_nll_delta_vs_v1:>+8.5f} | "
             f"{var.combined_nll_delta_vs_v1:>+8.5f} | {var.combined_crps_delta_vs_v1:>+9.5f} | "
+            f"{std_str:>7} | {slp_str:>7} | "
             f"{str(var.beats_baseline):<5}| {var.beats_v1}"
         )
     lines.append(f"Promocion: {report.promotion.reason}")
+    return "\n".join(lines)
+
+
+def _format_blend_text(report: BlendEvaluationReport) -> str:
+    lines = [
+        f"[EVALUATE-BLEND {report.league_id.value}] "
+        f"as_of={report.as_of_utc.isoformat()} "
+        f"escaneadas={report.n_total_signals_scanned} "
+        f"lineas_finales={report.n_unique_final_lines} "
+        f"min_ev={report.min_ev_pct:.1f}% max_sane_ev={report.max_sane_ev_pct:.1f}%"
+    ]
+    for summary in (report.spread, report.total):
+        mkt_ll = "n/a" if summary.market_only_log_loss is None else f"{summary.market_only_log_loss:.5f}"
+        mod_ll = "n/a" if summary.model_only_log_loss is None else f"{summary.model_only_log_loss:.5f}"
+        best_lin = "n/a" if summary.best_linear_weight is None else f"{summary.best_linear_weight:.2f}"
+        best_log = "n/a" if summary.best_log_odds_weight is None else f"{summary.best_log_odds_weight:.2f}"
+        lines.append(
+            f"  [{summary.market.value.upper()}] n={summary.n_unique_lines} "
+            f"mkt_LL={mkt_ll} mod_LL={mod_ll} best_lin_w={best_lin} best_log_w={best_log}"
+        )
+        for row in summary.grid:
+            ll_s = "  n/a  " if row.log_loss is None else f"{row.log_loss:.5f}"
+            ece_s = "  n/a  " if row.ece is None else f"{row.ece:.5f}"
+            ev_s = "  n/a  " if row.max_ev_pct is None else f"{row.max_ev_pct:+6.2f}%"
+            lines.append(
+                f"    {row.blend_space.value:<8} w={row.weight:4.2f} | "
+                f"LL={ll_s} ECE={ece_s} maxEV={ev_s} "
+                f"(>={report.min_ev_pct:.1f}%:{row.count_ev_gte_min:3d}, "
+                f">{report.max_sane_ev_pct:.1f}%:{row.count_ev_gt_max_sane:3d})"
+            )
+    for warn in report.warnings:
+        lines.append(f"  WARN: {warn}")
     return "\n".join(lines)
 
 
@@ -929,12 +1013,38 @@ def main(
             )
             return 2 if (daily_report.partial or daily_report.hard_cap_blocked) else 0
 
+        if command == "evaluate-blend":
+            blend_as_of = (
+                validate_as_of_utc(clock_fn())
+                if args.as_of_utc is None
+                else parse_utc_iso(str(args.as_of_utc))
+            )
+            blend_report = evaluate_market_blend(
+                db_path=env.sqlite_db_path,
+                league_config=league_config,
+                as_of_utc=blend_as_of,
+                max_sane_ev_pct=(
+                    None
+                    if args.max_sane_ev_pct is None
+                    else float(args.max_sane_ev_pct)
+                ),
+            )
+            _emit_report(
+                stream=out_stream,
+                as_json=as_json,
+                json_payload=blend_report.model_dump_json(indent=2),
+                text_payload=_format_blend_text(blend_report),
+                redactor=redactor,
+            )
+            return 0
+
         if command == "ablate-model":
             eval_as_of = (
                 validate_as_of_utc(clock_fn())
                 if args.as_of_utc is None
                 else parse_utc_iso(str(args.as_of_utc))
             )
+            alpha_grid = _parse_alpha_grid_arg(args.alpha_spread_grid)
             ablation_report = run_model_ablation(
                 db_path=env.sqlite_db_path,
                 models_dir=models_dir,
@@ -958,6 +1068,7 @@ def main(
                 ),
                 sos_ridge_alpha=float(args.sos_ridge_alpha),
                 recency_half_life_games=float(args.recency_half_life),
+                alpha_spread_grid=alpha_grid,
                 promote_best=bool(args.promote_best),
                 clock_fn=clock_fn,
             )

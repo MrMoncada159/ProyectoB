@@ -638,4 +638,126 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     assert.equal(warnHtml.includes("schedule-feedback-warn"), true);
     assert.equal(warnHtml.includes("<script>"), false);
   });
+
+  it("Spec 14 T07/E14: renders sanity_guard priorities, details, legacy fallback, and XSS safety", () => {
+    const sanityRailRaw = JSON.stringify({
+      sanity_guard: {
+        blend_space: "linear",
+        blend_weight: 0.25,
+        p_model_raw: 0.72,
+        p_market_fair: 0.5,
+        p_effective: 0.555,
+        ev_pct_raw: 40.4,
+        ev_pct_effective: 16.5,
+        ev_sanity_rail_triggered: true,
+        max_sane_ev_pct: 15.0,
+        per_game_cap_status: "within_cap",
+        max_game_exposure_pct: 2.0,
+        game_exposure_before_pct: 0.0,
+        dedup_collapsed_count: 4,
+      },
+    });
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        verdict: "REVISION_MANUAL",
+        raw_odds_json: sanityRailRaw,
+      }).includes("Discrepancia extrema"),
+      true
+    );
+    // Gemini BLOCK still outranks EV sanity rail
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        verdict: "DESCARTAR",
+        gemini_json: JSON.stringify({ qualitative_flag: "block" }),
+        raw_odds_json: sanityRailRaw,
+      }).includes("bloquea"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({
+        breakers: [],
+        verdict: "DESCARTAR",
+        raw_odds_json: JSON.stringify({
+          sanity_guard: { per_game_cap_status: "duplicate_side_blocked" },
+        }),
+      }).includes("doble exposicion"),
+      true
+    );
+    assert.equal(
+      summarizeSignalReason({
+        breakers: ["daily_exposure_exhausted"],
+        verdict: "DESCARTAR",
+        raw_odds_json: JSON.stringify({
+          sanity_guard: { per_game_cap_status: "exhausted" },
+        }),
+      }).includes("tope maximo de exposicion por partido"),
+      true
+    );
+
+    const cardHtml = renderSimpleSignalCards({
+      signals: [
+        {
+          signal_id: 99,
+          game_id: "g-sg",
+          market: "spread",
+          selection: "away",
+          line: 11.5,
+          verdict: "REVISION_MANUAL",
+          bookmaker_key: "pinnacle",
+          decimal_odds: 1.95,
+          model_prob: 0.555,
+          market_fair_prob: 0.5,
+          fair_odds: 1.802,
+          ev_pct: 16.5,
+          recommended_stake_pct: 2.0,
+          stake_pct: 0.0,
+          breakers: [],
+          raw_odds_json: sanityRailRaw,
+        },
+        {
+          signal_id: 100,
+          game_id: "g-xss",
+          market: "total",
+          selection: "over",
+          line: 220.5,
+          verdict: "DESCARTAR",
+          bookmaker_key: "pinnacle",
+          decimal_odds: 1.91,
+          breakers: ["ev_below_min"],
+          raw_odds_json: JSON.stringify({
+            sanity_guard: {
+              blend_space: XSS,
+              per_game_cap_status: XSS,
+              dedup_collapsed_count: -1,
+            },
+          }),
+        },
+        {
+          signal_id: 101,
+          game_id: "g-legacy",
+          market: "total",
+          selection: "under",
+          line: 215.5,
+          verdict: "DESCARTAR",
+          bookmaker_key: "pinnacle",
+          decimal_odds: 1.91,
+          breakers: ["ev_below_min"],
+          raw_odds_json: "{corrupt-legacy",
+        },
+      ],
+    });
+    assert.equal(cardHtml.includes("Calibracion con mercado"), true);
+    assert.equal(cardHtml.includes("72.00% -> calibrada 55.50%"), true);
+    assert.equal(cardHtml.includes("Riel EV activo"), true);
+    assert.equal(cardHtml.includes("4 duplicadas colapsadas"), true);
+    assert.equal(cardHtml.includes("<script>"), false);
+    assert.equal(cardHtml.includes("raw_odds_json no es JSON valido"), true);
+
+    assert.equal(
+      extractTechnicalDetails({ raw_odds_json: JSON.stringify({ other: 1 }) }).sanityGuard,
+      null
+    );
+  });
 });

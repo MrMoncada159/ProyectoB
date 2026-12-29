@@ -25,9 +25,10 @@ from backend.modeling import (
 )
 from backend.odds import OddsSnapshotRepository, build_odds_client
 from backend.pipeline import (
+    DEFAULT_LEAGUE_SANITY_POLICIES,
     ESPN_NBA_BASE_URL,
     EspnInjuriesClient,
-    InjuryAwareSignalOrchestrator,
+    GuardedSignalOrchestrator,
     MockInjuriesClient,
     PersistedModelArtifact,
     list_scheduled_games,
@@ -206,12 +207,13 @@ def _build_mock_container(
         redactor=redactor,
         clock_fn=_clock_fn,
     )
-    orchestrator = InjuryAwareSignalOrchestrator(
+    orchestrator = GuardedSignalOrchestrator(
         stats_repo=stats_repo,
         odds_repo=odds_repo,
         paper_repo=paper_repo,
         gemini_client=gemini_client,
         injuries_provider=injuries_client,
+        sanity_policies=DEFAULT_LEAGUE_SANITY_POLICIES,
         redactor=redactor,
         clock_fn=_clock_fn,
     )
@@ -294,12 +296,13 @@ def _build_live_container(
         redactor=redactor,
         clock_fn=utc_now,
     )
-    orchestrator = InjuryAwareSignalOrchestrator(
+    orchestrator = GuardedSignalOrchestrator(
         stats_repo=stats_repo,
         odds_repo=odds_repo,
         paper_repo=paper_repo,
         gemini_client=gemini_client,
         injuries_provider=injuries_client,
+        sanity_policies=DEFAULT_LEAGUE_SANITY_POLICIES,
         redactor=redactor,
         clock_fn=utc_now,
     )

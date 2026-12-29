@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 import hashlib
 import json
+from types import MappingProxyType
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -310,6 +311,9 @@ class AblationVariantResult(BaseModel):
     n_features_spread: int = Field(ge=1)
     n_features_total: int = Field(ge=1)
     n_folds: int = Field(ge=1)
+    spread_oos_mu_std: float | None = Field(default=None, ge=0.0)
+    spread_oos_max_abs_mu: float | None = Field(default=None, ge=0.0)
+    spread_calibration_slope: float | None = None
 
     @model_validator(mode="after")
     def _validate_combined(self) -> Self:
@@ -542,10 +546,152 @@ class ScheduleRefreshReport(BaseModel):
     warnings: tuple[str, ...] = ()
 
 
+class BlendSpace(StrEnum):
+    """Space used to combine model fair probability and de-vigged market probability."""
+
+    LINEAR = "linear"
+    LOG_ODDS = "log_odds"
+
+
+class PerGameCapStatus(StrEnum):
+    """Outcome of per-game exposure budgeting and duplicate-side protection."""
+
+    WITHIN_CAP = "within_cap"
+    CAPPED = "capped"
+    EXHAUSTED = "exhausted"
+    DUPLICATE_SIDE_BLOCKED = "duplicate_side_blocked"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class LeagueSanityPolicy(BaseModel):
+    """Immutable per-league market sanity, blending, deduplication, and per-game cap policy."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    max_game_exposure_fraction: float = Field(gt=0.0, le=0.02)
+    max_sane_ev_pct: float = Field(gt=0.0, le=100.0)
+    blend_weight_spread: float = Field(gt=0.0, le=1.0)
+    blend_weight_total: float = Field(gt=0.0, le=1.0)
+    blend_space: BlendSpace = BlendSpace.LINEAR
+    dedup_group_by_alternate: bool = True
+    block_duplicate_approved_side_same_day: bool = True
+
+    def blend_weight_for_market(self, market: MarketType) -> float:
+        """Return blending weight configured for SPREAD or TOTAL."""
+        return (
+            self.blend_weight_spread
+            if market is MarketType.SPREAD
+            else self.blend_weight_total
+        )
+
+
+DEFAULT_LEAGUE_SANITY_POLICIES: Mapping[LeagueId, LeagueSanityPolicy] = (
+    MappingProxyType(
+        {
+            LeagueId.NBA: LeagueSanityPolicy(
+                league_id=LeagueId.NBA,
+                max_game_exposure_fraction=0.02,
+                max_sane_ev_pct=15.0,
+                blend_weight_spread=0.25,
+                blend_weight_total=0.35,
+                blend_space=BlendSpace.LINEAR,
+            ),
+            LeagueId.EUROLEAGUE: LeagueSanityPolicy(
+                league_id=LeagueId.EUROLEAGUE,
+                max_game_exposure_fraction=0.02,
+                max_sane_ev_pct=15.0,
+                blend_weight_spread=0.25,
+                blend_weight_total=0.35,
+                blend_space=BlendSpace.LINEAR,
+            ),
+            LeagueId.NCAAB: LeagueSanityPolicy(
+                league_id=LeagueId.NCAAB,
+                max_game_exposure_fraction=0.015,
+                max_sane_ev_pct=15.0,
+                blend_weight_spread=0.25,
+                blend_weight_total=0.35,
+                blend_space=BlendSpace.LINEAR,
+            ),
+        }
+    )
+)
+
+
+class SanityGuardAudit(BaseModel):
+    """Immutable audit record embedded inside raw_odds_json['sanity_guard']."""
+
+    model_config = STRICT
+
+    blend_space: BlendSpace
+    blend_weight: float = Field(gt=0.0, le=1.0)
+    p_model_raw: float = Field(gt=0.0, lt=1.0)
+    p_market_fair: float = Field(gt=0.0, lt=1.0)
+    p_effective: float = Field(gt=0.0, lt=1.0)
+    ev_pct_raw: float
+    ev_pct_effective: float
+    ev_sanity_rail_triggered: bool
+    max_sane_ev_pct: float = Field(gt=0.0, le=100.0)
+    per_game_cap_status: PerGameCapStatus
+    max_game_exposure_pct: float = Field(gt=0.0, le=2.0)
+    game_exposure_before_pct: float = Field(ge=0.0, le=6.0)
+    dedup_collapsed_count: int = Field(ge=0)
+
+
+class BlendWeightMetrics(BaseModel):
+    """Offline calibration and EV dispersion metrics for one (blend_space, weight)."""
+
+    model_config = STRICT
+
+    blend_space: BlendSpace
+    weight: float = Field(ge=0.0, le=1.0)
+    n_signals: int = Field(ge=0)
+    log_loss_weight_sum: float = Field(ge=0.0)
+    log_loss: float | None = Field(default=None, ge=0.0)
+    ece: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_ev_pct: float | None = None
+    count_ev_gte_min: int = Field(ge=0)
+    count_ev_gt_max_sane: int = Field(ge=0)
+
+
+class MarketBlendSummary(BaseModel):
+    """Summary of offline blending evaluation grid for one market."""
+
+    model_config = STRICT
+
+    market: MarketType
+    n_unique_lines: int = Field(ge=0)
+    market_only_log_loss: float | None = Field(default=None, ge=0.0)
+    model_only_log_loss: float | None = Field(default=None, ge=0.0)
+    best_linear_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    best_log_odds_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    grid: tuple[BlendWeightMetrics, ...] = ()
+
+
+class BlendEvaluationReport(BaseModel):
+    """Read-only offline blending evaluation report emitted by evaluate-blend CLI."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    min_ev_pct: float = Field(gt=0.0, le=100.0)
+    max_sane_ev_pct: float = Field(gt=0.0, le=100.0)
+    n_total_signals_scanned: int = Field(ge=0)
+    n_unique_final_lines: int = Field(ge=0)
+    spread: MarketBlendSummary
+    total: MarketBlendSummary
+    warnings: tuple[str, ...] = ()
+
+
 __all__ = [
+    "DEFAULT_LEAGUE_SANITY_POLICIES",
     "AblationReport",
     "AblationVariantResult",
     "AutoSettleReport",
+    "BlendEvaluationReport",
+    "BlendSpace",
+    "BlendWeightMetrics",
     "CanonicalTeamEntry",
     "ClosingOddsCaptureReport",
     "DailySyncReport",
@@ -555,13 +701,17 @@ __all__ = [
     "LeagueInjuriesSnapshot",
     "LeagueLineMovementsResponse",
     "LeaguePipelineStatus",
+    "LeagueSanityPolicy",
     "LineMovementDirection",
+    "MarketBlendSummary",
+    "PerGameCapStatus",
     "PersistedModelArtifact",
     "PipelineStatusReport",
     "PlayerInjuryRecord",
     "PromotionDecision",
     "ProviderQuotaStatus",
     "RefreshScheduleRequest",
+    "SanityGuardAudit",
     "ScheduleRefreshReport",
     "SignalLineMovement",
     "SignalSettlementItem",

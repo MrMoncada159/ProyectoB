@@ -319,8 +319,49 @@ export function translateBetHuman({
   };
 }
 
+const PER_GAME_CAP_LABELS = Object.freeze({
+  within_cap: "Dentro del tope",
+  capped: "Recortado al tope",
+  exhausted: "Tope por partido agotado",
+  duplicate_side_blocked: "Lado duplicado bloqueado",
+  not_applicable: "No aplica",
+});
+
+function parseSanityGuard(rawOddsValue) {
+  if (!rawOddsValue || typeof rawOddsValue !== "object") {
+    return null;
+  }
+  const sg = rawOddsValue.sanity_guard;
+  if (!sg || typeof sg !== "object") {
+    return null;
+  }
+  return {
+    blendSpace: typeof sg.blend_space === "string" ? sg.blend_space : null,
+    blendWeight: isFiniteNum(sg.blend_weight) ? sg.blend_weight : null,
+    pModelRaw: isFiniteNum(sg.p_model_raw) ? sg.p_model_raw : null,
+    pMarketFair: isFiniteNum(sg.p_market_fair) ? sg.p_market_fair : null,
+    pEffective: isFiniteNum(sg.p_effective) ? sg.p_effective : null,
+    evPctRaw: isFiniteNum(sg.ev_pct_raw) ? sg.ev_pct_raw : null,
+    evPctEffective: isFiniteNum(sg.ev_pct_effective) ? sg.ev_pct_effective : null,
+    evSanityRailTriggered: sg.ev_sanity_rail_triggered === true,
+    maxSaneEvPct: isFiniteNum(sg.max_sane_ev_pct) ? sg.max_sane_ev_pct : null,
+    perGameCapStatus:
+      typeof sg.per_game_cap_status === "string" ? sg.per_game_cap_status : null,
+    maxGameExposurePct: isFiniteNum(sg.max_game_exposure_pct)
+      ? sg.max_game_exposure_pct
+      : null,
+    gameExposureBeforePct: isFiniteNum(sg.game_exposure_before_pct)
+      ? sg.game_exposure_before_pct
+      : null,
+    dedupCollapsedCount:
+      isFiniteNum(sg.dedup_collapsed_count) && sg.dedup_collapsed_count >= 0
+        ? Math.trunc(sg.dedup_collapsed_count)
+        : 0,
+  };
+}
+
 /**
- * Return one deterministic plain-Spanish reason sentence ordered by priority (Spec 09 §5.2.4).
+ * Return one deterministic plain-Spanish reason sentence ordered by priority (Spec 09 §5.2.4, Spec 14 §7).
  */
 export function summarizeSignalReason(signal) {
   if (!signal || typeof signal !== "object") {
@@ -329,9 +370,6 @@ export function summarizeSignalReason(signal) {
   const breakers = Array.isArray(signal.breakers) ? signal.breakers : [];
   if (breakers.includes("missing_critical_data")) {
     return "Faltan datos historicos suficientes para evaluar este partido con seguridad.";
-  }
-  if (breakers.includes("daily_exposure_exhausted")) {
-    return "Se alcanzo el tope maximo diario de exposicion (6%) para esta liga.";
   }
   if (breakers.includes("drawdown_limit")) {
     return "Se activo el freno de seguridad por caida acumulada (drawdown).";
@@ -347,6 +385,20 @@ export function summarizeSignalReason(signal) {
       : "";
   if (flag === "block") {
     return "La revision cualitativa (Gemini) detecto una senal de alerta que bloquea la jugada.";
+  }
+  const rawOddsParsed = parseJsonSafe(signal.raw_odds_json);
+  const sanityGuard = rawOddsParsed.ok ? parseSanityGuard(rawOddsParsed.value) : null;
+  if (sanityGuard?.evSanityRailTriggered === true) {
+    return "Discrepancia extrema frente al mercado sharp (EV% sobre el techo de cordura); posible informacion de plantel/bajas no reflejada en el modelo.";
+  }
+  if (sanityGuard?.perGameCapStatus === "duplicate_side_blocked") {
+    return "Ya existe una jugada aprobada hoy para este mismo lado; se evita doble exposicion.";
+  }
+  if (sanityGuard?.perGameCapStatus === "exhausted") {
+    return "Se alcanzo el tope maximo de exposicion por partido para este encuentro hoy.";
+  }
+  if (breakers.includes("daily_exposure_exhausted")) {
+    return "Se alcanzo el tope maximo diario de exposicion (6%) para esta liga.";
   }
   if (flag === "caution") {
     return "La revision cualitativa (Gemini) pide cautela; revisa lesiones o contexto antes de decidir.";
@@ -420,6 +472,7 @@ export function extractTechnicalDetails(signal) {
   if (rawOddsRes.corrupt) {
     warnings.push("raw_odds_json no es JSON valido");
   }
+  const sanityGuard = rawOddsRes.ok ? parseSanityGuard(rawOddsRes.value) : null;
 
   const geminiRes = parseJsonSafe(signal.gemini_json);
   if (geminiRes.corrupt) {
@@ -450,6 +503,7 @@ export function extractTechnicalDetails(signal) {
   return {
     featuresSummary,
     geminiSummary,
+    sanityGuard,
     hasProjectionParams: false,
     warnings,
   };
@@ -796,6 +850,20 @@ function renderSingleSimpleCard(signal, options) {
     ? `<dt>Movimiento de linea (cierre)<span class="help-line">Cambio entre la linea tomada y el cierre antes del inicio.</span></dt><dd><span class="lm-badge ${escapeHtml(movementSummary.badgeClass)}">${escapeHtml(movementSummary.text)}</span>${movementSummary.clvText ? ` · ${escapeHtml(movementSummary.clvText)}` : ""}</dd>`
     : "";
 
+  const sg = details.sanityGuard;
+  const sanityGuardRowsHtml = sg
+    ? [
+        `<dt>Calibracion con mercado<span class="help-line">Probabilidad pura del modelo combinada con la referencia sin margen.</span></dt>`,
+        `<dd>Prob. pura ${escapeHtml(formatPercent(sg.pModelRaw, 2))} -> calibrada ${escapeHtml(formatPercent(sg.pEffective, 2))} (peso ${escapeHtml(formatNumber(sg.blendWeight, 2))} · <code>${escapeHtml(sg.blendSpace ?? "linear")}</code>) · EV puro ${escapeHtml(formatSignedPercent(sg.evPctRaw, 2))} -> ${escapeHtml(formatSignedPercent(sg.evPctEffective, 2))}${sg.evSanityRailTriggered ? ` · <span class="badge badge-warn">Riel EV activo (&gt;${escapeHtml(formatRawPercent(sg.maxSaneEvPct, 1))})</span>` : ""}</dd>`,
+        `<dt>Guardias por partido<span class="help-line">Deduplicacion de lineas y limite de exposicion por encuentro.</span></dt>`,
+        `<dd>${escapeHtml(
+          sg.perGameCapStatus && Object.hasOwn(PER_GAME_CAP_LABELS, sg.perGameCapStatus)
+            ? PER_GAME_CAP_LABELS[sg.perGameCapStatus]
+            : (sg.perGameCapStatus ?? "—")
+        )} · Tope ${escapeHtml(formatRawPercent(sg.maxGameExposurePct, 2))} · ${escapeHtml(String(sg.dedupCollapsedCount))} duplicadas colapsadas</dd>`,
+      ].join("")
+    : "";
+
   const sigIdAttr =
     signal.signal_id !== null && signal.signal_id !== undefined
       ? escapeHtml(signal.signal_id)
@@ -829,6 +897,7 @@ function renderSingleSimpleCard(signal, options) {
     `<dt>EV%<span class="help-line">Ventaja esperada promedio por cada 100 unidades jugadas.</span></dt><dd>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</dd>`,
     `<dt>Kelly rec. vs efectivo<span class="help-line">Porcentaje calculado (0.25x) frente al aplicado tras frenos.</span></dt><dd>${escapeHtml(formatRawPercent(signal.recommended_stake_pct, 2))} vs ${escapeHtml(formatRawPercent(signal.stake_pct, 2))}</dd>`,
     `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(signal.bookmaker_key)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
+    sanityGuardRowsHtml,
     movementRowHtml,
     `</dl>`,
     `<h5>Contexto estadistico del snapshot</h5>`,

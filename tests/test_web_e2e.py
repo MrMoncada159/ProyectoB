@@ -222,7 +222,7 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
     assert client.get("/api/v1/leagues/unknown/injuries").status_code == 404
     assert client.get("/api/v1/leagues/nba/injuries?as_of_utc=2027-07-17T16:00:00").status_code == 422
 
-    # 4. POST /leagues/nba/analyze/slate (including alternate lines)
+    # 4. POST /leagues/nba/analyze/slate (including alternate lines, guarded by Spec 14)
     r_slate = client.post(
         "/api/v1/leagues/nba/analyze/slate",
         json={"as_of_utc": as_of_iso, "include_alternates": True},
@@ -231,6 +231,19 @@ def test_t06_full_offline_smoke_e2e_mock_mode(tmp_path: Path) -> None:
     slate_json = r_slate.json()
     assert slate_json["games_analyzed"] == 3
     assert slate_json["total_signals"] >= 6
+    seen_slate_keys: set[tuple[str, str, bool, str]] = set()
+    stake_by_game: dict[str, float] = {}
+    for gr in slate_json["game_results"]:
+        for sig in gr["signals"]:
+            dedup_key = (sig["game_id"], sig["market"], sig["is_alternate"], sig["selection"])
+            assert dedup_key not in seen_slate_keys
+            seen_slate_keys.add(dedup_key)
+            if sig["model_prob"] is not None:
+                parsed_raw = json.loads(sig["raw_odds_json"])
+                assert "sanity_guard" in parsed_raw
+            if sig["verdict"] == "APROBAR":
+                stake_by_game[sig["game_id"]] = stake_by_game.get(sig["game_id"], 0.0) + sig["stake_pct"]
+    assert all(total <= 2.0 + 1e-9 for total in stake_by_game.values())
 
     # 5. POST /leagues/euroleague/analyze/game (cached model & league isolation)
     r_euro = client.post(

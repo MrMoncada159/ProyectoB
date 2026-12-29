@@ -1,7 +1,8 @@
 """Offline scientific walk-forward ablation runner and strict v2 PromotionGate."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
+import math
 from pathlib import Path
 
 from backend.adapters.clock import utc_now, validate_as_of_utc
@@ -12,15 +13,19 @@ from backend.modeling import (
     CANONICAL_FAMILY_ORDER,
     DEFAULT_RECENCY_HALF_LIFE_GAMES,
     DEFAULT_SOS_RIDGE_ALPHA,
+    GAME_COMPLETION_BUFFER,
+    MIN_TRAIN_SAMPLES,
     FeatureFamily,
     FeatureVersion,
     ModelHyperparams,
+    TrainingSample,
     WalkForwardConfig,
     WalkForwardReport,
     build_walk_forward_samples,
     evaluate_walk_forward_samples,
     feature_names_for_hyperparams,
     fit_projection_model,
+    project,
 )
 from backend.pipeline.contracts import (
     AblationReport,
@@ -61,6 +66,63 @@ def _make_variant_hyperparams(
     )
 
 
+def _compute_spread_oos_calibration(
+    *,
+    league_config: LeagueConfig,
+    season: str,
+    eligible: Sequence[TrainingSample],
+    walk_forward_config: WalkForwardConfig,
+    hyperparams: ModelHyperparams,
+) -> tuple[float | None, float | None, float | None]:
+    """Compute causal OOS spread mu std, max|mu|, and calibration slope on final block."""
+    test_block = walk_forward_config.test_block_games
+    if len(eligible) <= test_block or test_block < 2:
+        return None, None, None
+
+    test_samples = eligible[-test_block:]
+    split_cutoff = test_samples[0].features.tipoff_utc
+    train_samples = [
+        sample
+        for sample in eligible[:-test_block]
+        if sample.features.tipoff_utc + GAME_COMPLETION_BUFFER <= split_cutoff
+    ]
+    if len(train_samples) < MIN_TRAIN_SAMPLES:
+        return None, None, None
+
+    fitted = fit_projection_model(
+        league_config=league_config,
+        season=season,
+        samples=train_samples,
+        fit_as_of_utc=split_cutoff,
+        hyperparams=hyperparams,
+    )
+    mus: list[float] = []
+    actuals: list[float] = []
+    for sample in test_samples:
+        proj = project(
+            model=fitted,
+            features=sample.features,
+            league_config=league_config,
+        )
+        if proj.spread is not None:
+            mus.append(proj.spread.mu)
+            actuals.append(float(sample.y_spread))
+    if len(mus) < 2:
+        return None, None, None
+
+    mean_mu = math.fsum(mus) / len(mus)
+    var_mu = math.fsum((m - mean_mu) ** 2 for m in mus) / len(mus)
+    std_mu = math.sqrt(var_mu)
+    max_abs_mu = max(abs(m) for m in mus)
+    if var_mu <= 1e-12:
+        return std_mu, max_abs_mu, None
+    mean_y = math.fsum(actuals) / len(actuals)
+    cov = math.fsum(
+        (y - mean_y) * (m - mean_mu) for y, m in zip(actuals, mus, strict=True)
+    ) / len(mus)
+    return std_mu, max_abs_mu, cov / var_mu
+
+
 def _build_variant_result(
     *,
     name: str,
@@ -68,6 +130,7 @@ def _build_variant_result(
     report: WalkForwardReport,
     v1_report: WalkForwardReport,
     is_baseline: bool,
+    oos_calibration: tuple[float | None, float | None, float | None] = (None, None, None),
 ) -> AblationVariantResult:
     spread_nll = report.spread.model_mean_nll
     spread_crps = report.spread.model_mean_crps
@@ -97,6 +160,7 @@ def _build_variant_result(
             and combined_crps < v1_combined_crps
         )
     )
+    std_mu, max_abs_mu, cal_slope = oos_calibration
     return AblationVariantResult(
         name=name,
         hyperparams=hyperparams,
@@ -119,6 +183,9 @@ def _build_variant_result(
             feature_names_for_hyperparams(MarketType.TOTAL, hyperparams)
         ),
         n_folds=len(report.folds),
+        spread_oos_mu_std=std_mu,
+        spread_oos_max_abs_mu=max_abs_mu,
+        spread_calibration_slope=cal_slope,
     )
 
 
@@ -135,11 +202,18 @@ def run_model_ablation(
     ridge_alpha_total: float | None = None,
     sos_ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
     recency_half_life_games: float = DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    alpha_spread_grid: Sequence[float] | None = None,
     promote_best: bool = False,
     clock_fn: Callable[[], datetime] = utc_now,
 ) -> AblationReport:
     """Evaluate v1 and v2 feature-family ablations on identical chronological folds."""
     validated_eval = validate_as_of_utc(evaluation_as_of_utc)
+    if alpha_spread_grid is not None:
+        for alpha_val in alpha_spread_grid:
+            if not math.isfinite(alpha_val) or not (0.0 <= alpha_val <= 10_000.0):
+                raise ValueError(
+                    f"alpha_spread_grid entries must lie in [0.0, 10000.0], got {alpha_val!r}"
+                )
     stats_repo = StatsHistoryRepository(db_path)
 
     n_universe, n_skipped, eligible = build_walk_forward_samples(
@@ -150,6 +224,15 @@ def run_model_ablation(
         sos_ridge_alpha=sos_ridge_alpha,
         recency_half_life_games=recency_half_life_games,
     )
+
+    def _oos_diag(hp: ModelHyperparams) -> tuple[float | None, float | None, float | None]:
+        return _compute_spread_oos_calibration(
+            league_config=league_config,
+            season=season,
+            eligible=eligible,
+            walk_forward_config=walk_forward_config,
+            hyperparams=hp,
+        )
 
     v1_hp = _make_variant_hyperparams(
         feature_version=FeatureVersion.V1,
@@ -179,6 +262,7 @@ def run_model_ablation(
                 report=v1_report,
                 v1_report=v1_report,
                 is_baseline=True,
+                oos_calibration=_oos_diag(v1_hp),
             ),
             v1_report,
         )
@@ -211,6 +295,7 @@ def run_model_ablation(
             report=rep,
             v1_report=v1_report,
             is_baseline=False,
+            oos_calibration=_oos_diag(hp),
         )
         evaluated.append((res, rep))
         if res.combined_nll_delta_vs_v1 > 0.0:
@@ -243,6 +328,7 @@ def run_model_ablation(
                 report=all_rep,
                 v1_report=v1_report,
                 is_baseline=False,
+                oos_calibration=_oos_diag(all_hp),
             ),
             all_rep,
         )
@@ -279,15 +365,93 @@ def run_model_ablation(
                     report=sub_rep,
                     v1_report=v1_report,
                     is_baseline=False,
+                    oos_calibration=_oos_diag(sub_hp),
                 ),
                 sub_rep,
             )
         )
 
+    if alpha_spread_grid:
+        seen_names = {res.name for res, _ in evaluated}
+        for alpha_s in alpha_spread_grid:
+            sos_name = f"v2_plus_sos@a{alpha_s:g}"
+            if sos_name not in seen_names:
+                seen_names.add(sos_name)
+                sos_hp = _make_variant_hyperparams(
+                    feature_version=FeatureVersion.V2,
+                    enabled_families=(FeatureFamily.SOS,),
+                    ridge_alpha=ridge_alpha,
+                    ridge_alpha_spread=alpha_s,
+                    ridge_alpha_total=ridge_alpha_total,
+                    sos_ridge_alpha=sos_ridge_alpha,
+                    recency_half_life_games=recency_half_life_games,
+                )
+                sos_rep = evaluate_walk_forward_samples(
+                    league_config=league_config,
+                    season=season,
+                    evaluation_as_of_utc=validated_eval,
+                    n_games_universe=n_universe,
+                    n_skipped_incomplete=n_skipped,
+                    eligible=eligible,
+                    config=walk_forward_config,
+                    hyperparams=sos_hp,
+                )
+                evaluated.append(
+                    (
+                        _build_variant_result(
+                            name=sos_name,
+                            hyperparams=sos_hp,
+                            report=sos_rep,
+                            v1_report=v1_report,
+                            is_baseline=False,
+                            oos_calibration=_oos_diag(sos_hp),
+                        ),
+                        sos_rep,
+                    )
+                )
+            v1_name = f"v1@a{alpha_s:g}"
+            if v1_name not in seen_names:
+                seen_names.add(v1_name)
+                v1_grid_hp = _make_variant_hyperparams(
+                    feature_version=FeatureVersion.V1,
+                    enabled_families=(),
+                    ridge_alpha=ridge_alpha,
+                    ridge_alpha_spread=alpha_s,
+                    ridge_alpha_total=ridge_alpha_total,
+                    sos_ridge_alpha=sos_ridge_alpha,
+                    recency_half_life_games=recency_half_life_games,
+                )
+                v1_grid_rep = evaluate_walk_forward_samples(
+                    league_config=league_config,
+                    season=season,
+                    evaluation_as_of_utc=validated_eval,
+                    n_games_universe=n_universe,
+                    n_skipped_incomplete=n_skipped,
+                    eligible=eligible,
+                    config=walk_forward_config,
+                    hyperparams=v1_grid_hp,
+                )
+                evaluated.append(
+                    (
+                        _build_variant_result(
+                            name=v1_name,
+                            hyperparams=v1_grid_hp,
+                            report=v1_grid_rep,
+                            v1_report=v1_report,
+                            is_baseline=False,
+                            oos_calibration=_oos_diag(v1_grid_hp),
+                        ),
+                        v1_grid_rep,
+                    )
+                )
+
     qualifying = [
         (res, rep)
         for res, rep in evaluated
-        if res.name != BASELINE_VARIANT_NAME and res.beats_baseline and res.beats_v1
+        if res.name != BASELINE_VARIANT_NAME
+        and res.hyperparams.feature_version is FeatureVersion.V2
+        and res.beats_baseline
+        and res.beats_v1
     ]
     qualifying.sort(
         key=lambda pair: (

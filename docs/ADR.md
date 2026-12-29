@@ -655,3 +655,44 @@ La verificación real de solo lectura realizada el `2026-12-27` (`3` llamadas a 
 
 #### Verificación
 Casos `E01–E12` y `T01–T06` de `specs/13-ncaab-espn-live.md`, cobertura `backend/pipeline >= 90 %`, `backend/web >= 85 %`, Node v26 `>= 80 %` (líneas, ramas y funciones) sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+
+---
+
+## ADR-0018 — Riel de cordura de mercado, anclaje bayesiano, deduplicación y tope por partido (`GuardedSignalOrchestrator`)
+
+- **Estado:** Aceptada (2026-12-28, junto con APROBADA SPEC 14)
+- **Fecha:** 2026-12-28
+- **Spec relacionada:** `specs/14-market-sanity-and-per-game-cap.md`
+
+#### Contexto
+La auditoría forense de solo lectura sobre `data/engine.db` (NBA `2026-2027`, `0` llamadas API) descartó errores de signo en `spread away` o inversión local/visitante, pero evidenció 3 problemas estructurales en modo real (`MOCK_MODE=false`):
+1. **Concentración por partido y líneas duplicadas:** `3 656` filas en `paper_trading_signals` corresponden a solo `32` partidos (`64` pares `(game_id, market)`), con `4–8` líneas principales por mercado y hasta `50` filas por `5` líneas tras re-ejecuciones. En `3` jornadas distintas un único partido consumió el `6.00 %` diario completo (`3 302` de `3 515` señales `DESCARTAR` golpearon `daily_exposure_exhausted`).
+2. **Discrepancias extremas frente al mercado *sharp*:** sobre `180` líneas únicas de Spread en partidos `FINAL`, `45` (`25.0 %`) tuvieron `EV > 15 %` (máx. `+60.67 %`), y sobre `240` líneas de Total, `42` (`17.5 %`) superaron `EV > 15 %` (máx. `+45.30 %`). El `96.7 %` de los spreads con `EV >= 3 %` eran *underdogs* (`+`).
+3. ***Over-shrinkage* en `mu_spread` y calibración:** en el barrido *walk-forward* causal (`454` `FINAL`, `326` elegibles, `v2_plus_sos`, `ridge_alpha_total = 300.0`), el óptimo fue `ridge_alpha_spread = 50.0` (`S_NLL = 4.03400`, `S_CRPS = 7.56442`, `comb_NLL = 8.37772`), pero `cal_slope` permaneció `>= 1.76` en toda la malla. Con blending bayesiano sobre `420` líneas únicas en partidos `FINAL`, `Spread` pasó de `Log-Loss 0.70125` (`w = 1.00`, peor que el mercado `0.69938`) a `0.68877` (`w = 0.25` lineal, `0` líneas `> 15 %` EV) y `Total` obtuvo `0.68016 < 0.69341` (`w = 0.35` lineal, `0` líneas `> 15 %` EV).
+
+#### Decisión
+1. **Aislamiento total sin reabrir Specs `01–06` (`Q1`):** implementar toda la lógica nueva en `backend/pipeline/market_sanity.py` (`GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator)`), `backend/pipeline/contracts.py`, `ablation.py`, `cli.py`, `backend/web/runtime.py` y `frontend/js/explainers.mjs`, manteniendo **cero cambios** en Specs `01–06`, `configs/leagues/*.yaml` y el esquema/triggers SQLite. Los datos forenses (`SanityGuardAudit`) se persisten inmutablemente dentro de `raw_odds_json["sanity_guard"]`.
+2. **Deduplicación, ranking, tope por partido y guardia anti-re-análisis (`Q2`):** deduplicar determinísticamente por `(market, is_alternate, selection)` eligiendo la mejor línea por `(ev_eff.ev_pct, decimal_odds, is_sharp, -abs(sel_line), bookmaker_key)`; ordenar por `ev_eff.ev_pct` descendente; limitar la exposición por partido y día UTC a `max_game_exposure_fraction = 0.02` (`NBA`/`Euroliga`) y `0.015` (`NCAAB`); y bloquear re-análisis del mismo lado ya `APROBAR` en el mismo día UTC (`DUPLICATE_SIDE_BLOCKED`, sin invocar Gemini).
+3. **Riel de cordura de `EV%` (`Q3`):** con `max_sane_ev_pct = 15.0 %` (`>` estricto), impedir `APROBAR` automático degradando a `REVISION_MANUAL` con `stake_pct = 0.0` (conservando `recommended_stake_pct`), manteniendo la invocación a Gemini cuando haya contexto para respetar `BLOCK -> DESCARTAR`.
+4. **Blending bayesiano exacto (`Q4`):** usar espacio `LINEAR` por defecto con `blend_weight_spread = 0.25` y `blend_weight_total = 0.35`, soportando también `LOG_ODDS`, reconstruyendo `OutcomeProbabilities` 100 % válidas para Spec 01 (`ppf` analítico / fallback en `.5` y `scipy.optimize.brentq` monótono en `.0`/`.25`/`.75`), y exponer el subcomando offline `evaluate-blend` en CLI para re-calibrar al crecer la muestra.
+5. **Runtime unificado y diagnóstico *walk-forward* (`Q5`):** activar `GuardedSignalOrchestrator` tanto en `live` como en `mock` en `backend/web/runtime.py`; añadir `--alpha-spread-grid` y métricas OOS (`spread_oos_mu_std`, `spread_oos_max_abs_mu`, `spread_calibration_slope`) en `ablate-model`; y tras implementar Spec 14, re-entrenar `data/models/nba.json` con `v2_plus_sos` a `50 / 300` bajo las puertas `beats_baseline and beats_v1`.
+6. **Transparencia defensiva en UI (`Q6`):** actualizar `frontend/js/explainers.mjs` (`len(fe_files) == 10`, CSP `'self'`, anti-XSS y retrocompatibilidad con snapshots sin `sanity_guard`) para mostrar la razón clara en español ante discrepancia extrema o bloqueo por partido/duplicado y el contraste `p_model_raw` vs. `p_effective` dentro de `<details>` *"Más información / ¿Por qué?"*.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Enmendar Specs `01`, `02` y `06` con columnas SQLite y YAML nuevos | Campos nativos en `SignalRecord` y `LeagueConfig` | Reabre 3 specs cerradas, exige migración SQLite y riesgo de regresión en `tests/` previos | `SanityGuardAudit` en `raw_odds_json["sanity_guard"]` logra inmutabilidad total sin migraciones (`Q1`) |
+| Solo reducir `ridge_alpha_spread` sin blending bayesiano | Un solo cambio de hiperparámetro | `a_s < 25` empeora NLL/CRPS fuera de muestra y `cal_slope >= 1.76` mantiene EVs artificiales > 40 % | El blending reduce Log-Loss por debajo del mercado y elimina discrepancias irreales (`Q4`) |
+| Omitir Gemini cuando salta el riel `EV > 15 %` | Ahorra llamadas API puntuales | Pierde la oportunidad de detectar una lesión grave y clasificar como `DESCARTAR` (`BLOCK`) | Invocar Gemini cuando hay contexto preserva la seguridad `BLOCK -> DESCARTAR` (`Q3`) |
+| Usar `LOG_ODDS` por defecto en vez de `LINEAR` | Ligeramente menor Log-Loss en `0.15–0.35` | `Spread w=0.25` en `LOG_ODDS` aún deja `2` líneas `> 15 %` EV (`max +16.83 %`) vs. `0` en `LINEAR` | `LINEAR` es más interpretable y produce `0` líneas `> 15 %` (`LOG_ODDS` sigue soportado, `Q4`) |
+| Dejar `frontend/` intacto | Menos cambios | El usuario no vería por qué se degradó una señal con `EV > 15 %` ni el blending aplicado | `explainers.mjs` aporta transparencia con `0` archivos extra (`Q6`) |
+
+#### Consecuencias
+- **Positivas:** elimina la concentración del `6.00 %` diario en un solo partido, evita ruido de líneas/re-análisis duplicados, bloquea aprobaciones automáticas ante discrepancias extremas (`> 15 %` EV), mejora el `Log-Loss` frente al mercado en ambos mercados de NBA y preserva inmutabilidad forense + cero regresiones sobre Specs `01–06`.
+- **Negativas / costes:** los pesos `0.25 / 0.35` provienen de una muestra preliminar (`420` líneas únicas en partidos `FINAL`), por lo que deben re-auditarse con `evaluate-blend` al acumular más datos antes de alcanzar el Go-Live Gate (`>= 200` señales `APROBAR` liquidadas). El solver `brentq` en líneas `.0`/`.25`/`.75` añade un coste CPU despreciable (sub-milisegundo).
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E14` y `T01–T07` de `specs/14-market-sanity-and-per-game-cap.md`, los 13 checks del DoD (`node --test` `>= 80 %` L/R/F, `pytest` completo con los 10 umbrales de cobertura por ramas y `mypy --strict` sobre los 10 paquetes), `evaluate-blend` read-only sobre `data/engine.db` y promoción verificada de `data/models/nba.json` (`v2_plus_sos` a `50 / 300`).

@@ -32,6 +32,7 @@
 | 12 | `12-auto-settle-clv.md` | [x] Completada | 01–11 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 12b | `12b-schedule-calendar-ui.md` | [x] Completada | 01–12 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 13 | `13-ncaab-espn-live.md` | [x] Completada | 01–12b | ≥ 90 % (`backend/pipeline/`) |
+| 14 | `14-market-sanity-and-per-game-cap.md` | [x] Completada | 01–13 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 
 ---
 
@@ -226,6 +227,18 @@
   - Admisión de partidos `FINAL` con `period < 2`, partidos no-D1 (`conferenceId` ausente) o identidades contables rotas en `ncaab`.
   - Mezcla de partidos, caché o modelos entre `nba` y `ncaab`, o cualquier red abierta en `MOCK_MODE=true`.
   - Regresión en `euroleague` o `nba`, cobertura por debajo del umbral o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 14 — Riel de Cordura de Mercado, Anclaje Bayesiano y Tope por Partido (`specs/14-market-sanity-and-per-game-cap.md`)
+- **Estado:** [x] Completada (2026-12-28 — Node v26 `32/32` [`99.27 %` líneas / `86.94 %` ramas / `99.21 %` funcs], `pytest` `224 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %`, `odds 98 %`, `gemini 99 %`, `services 95 %`, `api 95 %`, `web 92 %`, `pipeline 93 %` [`market_sanity.py 93 %`, `contracts.py 95 %`, `ablation.py 93 %`, `cli.py 96 %`], `mypy --strict` `0` issues en `81` archivos; pendiente commit, promoción `nba` `50/300` y reinicio `uvicorn`)
+- **Objetivo exacto:** resolver los 3 hallazgos forenses con cero cambios en Specs `01–06`, `configs/leagues/*.yaml` ni esquema SQLite: deduplicación determinista por `(market, is_alternate, selection)`, tope por partido (`2.0 %` NBA/Euroliga, `1.5 %` NCAAB) y bloqueo de re-análisis del mismo lado ya `APROBAR` el mismo día UTC (`DUPLICATE_SIDE_BLOCKED`); riel de cordura `EV%` (`max_sane_ev_pct = 15.0 %` degradando a `REVISION_MANUAL` con `stake_pct = 0.0`, respetando `BLOCK -> DESCARTAR`); blending bayesiano exacto (`LINEAR` `0.25 / 0.35`, más `LOG_ODDS`) compatible con líneas `.5`/`.0`/`.25`/`.75`, `SanityGuardAudit` inmutable en `raw_odds_json["sanity_guard"]`, CLI offline `evaluate-blend` y `--alpha-spread-grid` + diagnóstico OOS en `ablate-model`, cableado de `GuardedSignalOrchestrator` en `runtime.py` (`live` + `mock`), visualización defensiva en `frontend/js/explainers.mjs` (`10` archivos) y promoción post-implementación de `data/models/nba.json` (`v2_plus_sos` a `50 / 300`).
+- **Dependencias:** 01–13.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, ≥ 85 % en `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 14):**
+  - Cualquier modificación en Specs cerradas `01–06`, `configs/leagues/*.yaml`, esquema SQLite, `len(py_files) != 3` en `backend/web/` o `len(fe_files) != 10` en `frontend/`.
+  - Un partido supera `max_game_exposure_fraction` (`2.0 %` / `1.5 %`) en una corrida o tras re-análisis del mismo día UTC, o se emiten líneas duplicadas para la misma clave `(market, is_alternate, selection)`.
+  - Una señal con `ev_pct > max_sane_ev_pct` recibe `verdict == APROBAR` o `stake_pct > 0.0`, o un `BLOCK` de Gemini es degradado a `REVISION_MANUAL`.
+  - Falla algún invariante matemático de blending Spec 01 (`sum(5 estados) == 1.0`, `1/fair_odds == q_eff`, complementariedad `q_eff(A)+q_eff(B) == 1.0` en `.5`/`.0`/`.25`/`.75`, o `w == 1.0` no es identidad exacta).
+  - Fuga temporal en `evaluate-blend` o `ablate-model`, red abierta en tests/`MOCK_MODE=true`, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 
