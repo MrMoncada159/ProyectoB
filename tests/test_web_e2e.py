@@ -418,6 +418,67 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_ref_mock.json()["http_calls_made"] == 0
     assert client.post("/api/v1/leagues/unknown/games/refresh").status_code == 404
 
+    # Spec 15 T06: GET /high-prob/budget & POST /analyze/high-prob in MOCK_MODE=true
+    r_hp_budget = client.get(
+        f"/api/v1/leagues/nba/high-prob/budget?as_of_utc={format_utc_iso(MOCK_CLOCK_UTC)}&game_id=nba-web-1&regions=eu"
+    )
+    assert r_hp_budget.status_code == 200
+    hp_budget = r_hp_budget.json()
+    assert hp_budget["alternate_regions"] == "eu"
+    assert hp_budget["min_blended_prob"] == 0.67
+    assert hp_budget["estimated_credits_per_uncached_event"] == 2
+    assert hp_budget["target_cached"] is True
+    assert client.get("/api/v1/leagues/unknown/high-prob/budget").status_code == 404
+    assert client.get("/api/v1/leagues/nba/high-prob/budget?regions=mars").status_code == 422
+
+    r_hp_game = client.post(
+        "/api/v1/leagues/nba/analyze/high-prob",
+        json={
+            "as_of_utc": format_utc_iso(MOCK_CLOCK_UTC),
+            "game_id": "nba-web-1",
+            "max_events": 1,
+            "regions": "eu",
+        },
+    )
+    assert r_hp_game.status_code == 200
+    hp_game = r_hp_game.json()
+    assert hp_game["mode"] == "high_prob_alternates"
+    assert hp_game["games_analyzed"] == 1
+    assert hp_game["quota_summary"]["events_served_from_cache"] == 1
+    assert hp_game["quota_summary"]["events_fetched_live"] == 0
+    assert hp_game["quota_summary"]["discarded_high_vig"] >= 1
+    for gr in hp_game["game_results"]:
+        for sig in gr["signals"]:
+            assert sig["model_prob"] >= 0.67
+            assert sig["ev_pct"] >= 2.0
+            parsed = json.loads(sig["raw_odds_json"])
+            assert "high_prob_filter" in parsed and "sanity_guard" in parsed
+
+    r_hp_slate = client.post(
+        "/api/v1/leagues/nba/analyze/high-prob",
+        json={
+            "as_of_utc": format_utc_iso(MOCK_CLOCK_UTC),
+            "max_events": 2,
+            "regions": "eu",
+        },
+    )
+    assert r_hp_slate.status_code == 200
+    assert r_hp_slate.json()["games_analyzed"] == 2
+    assert (
+        client.post(
+            "/api/v1/leagues/nba/analyze/high-prob",
+            json={"as_of_utc": format_utc_iso(MOCK_CLOCK_UTC), "max_events": 4},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/leagues/nba/analyze/high-prob",
+            json={"as_of_utc": format_utc_iso(MOCK_CLOCK_UTC), "game_id": "missing-id"},
+        ).status_code
+        == 404
+    )
+
     # Spec 12 T07: GET /leagues/{id}/line-movements validation errors and zero outbound network
     assert client.get("/api/v1/leagues/unknown/line-movements").status_code == 404
     assert client.get("/api/v1/leagues/nba/line-movements?as_of_utc=2027-07-17T16:00:00").status_code == 422
@@ -477,6 +538,16 @@ def test_t07_path_traversal_idempotency_and_live_fail_closed(tmp_path: Path) -> 
     assert r_live_lm.status_code == 200
     assert r_live_lm.json()["movements"] == []
     assert r_live_lm.json()["warnings"] == []
+
+    r_live_hp_budget = live_client.get("/api/v1/leagues/nba/high-prob/budget")
+    assert r_live_hp_budget.status_code == 200
+    assert r_live_hp_budget.json()["mock_mode"] is False
+    assert r_live_hp_budget.json()["alternate_regions"] == "eu"
+    r_live_hp = live_client.post(
+        "/api/v1/leagues/nba/analyze/high-prob",
+        json={"as_of_utc": format_utc_iso(MOCK_CLOCK_UTC)},
+    )
+    assert r_live_hp.status_code in (500, 502, 503)
 
     # Spec 12b T04 + Spec 13: euroleague remains unsupported_league; ncaab attempts ESPN and degrades safely offline
     r_ref_el = live_client.post("/api/v1/leagues/euroleague/games/refresh", json={"days": 5})

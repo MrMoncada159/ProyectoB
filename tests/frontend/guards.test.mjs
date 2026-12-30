@@ -11,6 +11,9 @@ import {
   evaluateSafeReadiness,
   isValidIsoUtc,
   parsePracticeBankroll,
+  sanitizeAlternateRegions,
+  sanitizeAnalysisMode,
+  sanitizeHighProbMaxEvents,
   sanitizePracticeCurrency,
   sanitizeSafeVerdict,
   sanitizeViewMode,
@@ -176,5 +179,21 @@ describe("T01 — guards.mjs (E04, E05, E07, E08)", () => {
     assert.equal(sanitizeViewMode("advanced"), "advanced");
     assert.equal(sanitizeViewMode("simple"), "simple");
     assert.equal(sanitizeViewMode("bogus"), "simple");
+
+    assert.equal(sanitizeAnalysisMode("high_prob_alternates"), "high_prob_alternates");
+    assert.equal(sanitizeAnalysisMode("standard"), "standard");
+    assert.equal(sanitizeAnalysisMode("other"), "standard");
+
+    assert.equal(sanitizeAlternateRegions("eu"), "eu");
+    assert.equal(sanitizeAlternateRegions("US"), "us");
+    assert.equal(sanitizeAlternateRegions(" eu,us "), "eu,us");
+    assert.equal(sanitizeAlternateRegions("uk"), "eu");
+    assert.equal(sanitizeAlternateRegions(null), "eu");
+
+    assert.equal(sanitizeHighProbMaxEvents(1), 1);
+    assert.equal(sanitizeHighProbMaxEvents("3"), 3);
+    assert.equal(sanitizeHighProbMaxEvents(4), 2);
+    assert.equal(sanitizeHighProbMaxEvents(0), 2);
+    assert.equal(sanitizeHighProbMaxEvents("bad"), 2);
   });
 });

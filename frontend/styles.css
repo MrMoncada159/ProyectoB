@@ -1313,6 +1313,97 @@ summary:focus-visible {
   color: #fecaca;
 }
 
+.analysis-mode-bar {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.mode-btn {
+  min-height: 44px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.mode-btn:hover {
+  background: #1b2838;
+}
+
+.mode-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.high-prob-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.high-prob-field {
+  min-width: 0;
+}
+
+.high-prob-notice .note-box,
+.high-prob-notice .banner {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.badge-high-prob {
+  background: rgba(59, 130, 246, 0.2);
+  color: #bfdbfe;
+  border-color: var(--accent);
+}
+
+.high-prob-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.hp-metric {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.hp-label {
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.funnel-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.84rem;
+  overflow-wrap: break-word;
+}
+
 @media (max-width: 1024px) {
   .app-header {
     padding: 0.95rem 1.25rem;
@@ -1502,8 +1593,20 @@ summary:focus-visible {
   .quota-grid,
   .form-grid,
   .calibration-grid,
-  .kv-grid {
+  .kv-grid,
+  .high-prob-controls {
     grid-template-columns: 1fr;
+  }
+  .mode-btn {
+    font-size: 0.86rem;
+    padding: 0.45rem 0.5rem;
+  }
+  .high-prob-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+  .hp-metric {
+    padding: 0.4rem 0.45rem;
   }
   .banner-warn,
   .banner-error,

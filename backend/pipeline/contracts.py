@@ -7,9 +7,11 @@ import json
 from types import MappingProxyType
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from backend.adapters.clock import parse_utc_iso, validate_as_of_utc
 from backend.adapters.env_settings import ExternalProvider
+from backend.adapters.exceptions import AdapterValidationError, InvalidAsOfUtcError
 from backend.adapters.stats_contracts import AdapterWarning, UtcDatetime
 from backend.core_math import STRICT, MarketType, Selection
 from backend.leagues import LeagueId
@@ -19,7 +21,11 @@ from backend.modeling import (
     WalkForwardConfig,
     WalkForwardReport,
 )
-from backend.services.contracts import LeagueReadinessStatus, SettlementOutcome
+from backend.services.contracts import (
+    GameAnalysisResult,
+    LeagueReadinessStatus,
+    SettlementOutcome,
+)
 
 
 def compute_canonical_payload_sha256(payload_dict: Mapping[str, object]) -> str:
@@ -684,10 +690,217 @@ class BlendEvaluationReport(BaseModel):
     warnings: tuple[str, ...] = ()
 
 
+ALLOWED_ODDS_REGIONS: tuple[str, ...] = ("eu", "us", "us2", "uk", "au")
+_ALLOWED_ODDS_REGIONS_SET: frozenset[str] = frozenset(ALLOWED_ODDS_REGIONS)
+
+
+def normalize_odds_regions(
+    raw: str | None,
+    default_regions: str = "eu",
+) -> tuple[str, tuple[str, ...]]:
+    """Validate and deduplicate comma-separated The Odds API region keys."""
+    source = default_regions if raw is None else raw
+    cleaned = source.strip().lower()
+    if not cleaned:
+        raise AdapterValidationError("regions must be a non-empty comma-separated list")
+    parts: list[str] = []
+    seen: set[str] = set()
+    for token in cleaned.split(","):
+        region = token.strip()
+        if not region:
+            raise AdapterValidationError(f"Empty region entry in regions={raw!r}")
+        if region not in _ALLOWED_ODDS_REGIONS_SET:
+            allowed_str = ", ".join(ALLOWED_ODDS_REGIONS)
+            raise AdapterValidationError(
+                f"Unsupported Odds API region {region!r}; allowed: {allowed_str}"
+            )
+        if region not in seen:
+            seen.add(region)
+            parts.append(region)
+    normalized = ",".join(parts)
+    return normalized, tuple(parts)
+
+
+class AnalysisMode(StrEnum):
+    """Execution mode separating Standard analysis from on-demand High-Probability mode."""
+
+    STANDARD = "standard"
+    HIGH_PROB_ALTERNATES = "high_prob_alternates"
+
+
+class HighProbPolicy(BaseModel):
+    """Immutable per-league policy governing high-probability alternate line evaluation."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    min_blended_prob: float = Field(default=0.67, ge=0.55, le=0.95)
+    min_ev_pct_override: float | None = Field(default=None, gt=0.0, le=50.0)
+    max_alt_overround: float = Field(default=1.08, gt=1.0, le=1.20)
+    min_consensus_books_without_sharp: int = Field(default=2, ge=1, le=5)
+    max_events_per_request: int = Field(default=3, ge=1, le=3)
+    daily_quota_reserve: int = Field(default=2, ge=0, le=10)
+    alternate_regions: str = Field(default="eu", min_length=2, max_length=32)
+    alternate_cache_ttl_seconds: int = Field(default=1800, ge=300, le=7200)
+    include_qualifying_main_lines: bool = True
+
+    @field_validator("alternate_regions", mode="before")
+    @classmethod
+    def _validate_regions(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("alternate_regions must be a string")
+        try:
+            normalized, _parts = normalize_odds_regions(value)
+        except AdapterValidationError as exc:
+            raise ValueError(str(exc)) from exc
+        return normalized
+
+
+DEFAULT_HIGH_PROB_POLICIES: Mapping[LeagueId, HighProbPolicy] = MappingProxyType(
+    {
+        LeagueId.NBA: HighProbPolicy(league_id=LeagueId.NBA),
+        LeagueId.EUROLEAGUE: HighProbPolicy(league_id=LeagueId.EUROLEAGUE),
+        LeagueId.NCAAB: HighProbPolicy(league_id=LeagueId.NCAAB),
+    }
+)
+
+
+class HighProbFilterAudit(BaseModel):
+    """Immutable audit record embedded inside raw_odds_json['high_prob_filter']."""
+
+    model_config = STRICT
+
+    mode: AnalysisMode
+    min_blended_prob: float = Field(ge=0.55, le=0.95)
+    min_ev_pct_applied: float = Field(gt=0.0, le=100.0)
+    max_alt_overround: float = Field(gt=1.0, le=1.20)
+    reference_overround: float = Field(gt=0.99, le=1.50)
+    reference_margin_pct: float = Field(ge=0.0, le=50.0)
+    kept_books_count: int = Field(ge=1)
+    discarded_high_vig_books_count: int = Field(ge=0)
+
+
+class HighProbQuotaSummary(BaseModel):
+    """API quota, cache hit, and candidate rejection funnel summary for Spec 15."""
+
+    model_config = STRICT
+
+    odds_api_used: int = Field(ge=0)
+    odds_api_limit: int = Field(gt=0)
+    odds_api_remaining: int = Field(ge=0)
+    daily_quota_reserve: int = Field(ge=0)
+    max_events_per_request: int = Field(ge=1, le=3)
+    alternate_regions: str = Field(min_length=2, max_length=32)
+    estimated_credits_per_uncached_event: int = Field(ge=1)
+    events_requested: int = Field(ge=0)
+    events_served_from_cache: int = Field(ge=0)
+    events_fetched_live: int = Field(ge=0)
+    estimated_credits_used: int = Field(ge=0)
+    skipped_due_to_reserve: int = Field(ge=0)
+    candidates_evaluated: int = Field(ge=0)
+    discarded_high_vig: int = Field(ge=0)
+    discarded_no_sharp_consensus: int = Field(ge=0)
+    discarded_low_prob: int = Field(ge=0)
+    discarded_low_ev: int = Field(ge=0)
+    qualifying_persisted: int = Field(ge=0)
+
+
+class HighProbBudgetResponse(BaseModel):
+    """Read-only pre-flight quota response returned by GET /high-prob/budget."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    mock_mode: bool
+    min_blended_prob: float = Field(ge=0.55, le=0.95)
+    min_ev_pct_applied: float = Field(gt=0.0, le=100.0)
+    max_alt_overround: float = Field(gt=1.0, le=1.20)
+    odds_api_used: int = Field(ge=0)
+    odds_api_limit: int = Field(gt=0)
+    odds_api_remaining: int = Field(ge=0)
+    daily_quota_reserve: int = Field(ge=0)
+    max_events_per_request: int = Field(ge=1, le=3)
+    alternate_regions: str = Field(min_length=2, max_length=32)
+    estimated_credits_per_uncached_event: int = Field(ge=1)
+    target_game_id: str | None = None
+    target_cached: bool | None = None
+    can_fetch_live: bool
+    warnings: tuple[str, ...] = ()
+
+
+class AnalyzeHighProbRequest(BaseModel):
+    """Strict input payload for POST /api/v1/leagues/{league_id}/analyze/high-prob."""
+
+    model_config = STRICT
+
+    as_of_utc: UtcDatetime
+    game_id: str | None = Field(default=None, min_length=1, max_length=128)
+    max_events: int = Field(default=2, ge=1, le=3)
+    regions: str | None = Field(default=None, min_length=2, max_length=32)
+    news_text: str | None = Field(default=None, max_length=12_000)
+    manual_override: bool = False
+
+    @field_validator("as_of_utc", mode="before")
+    @classmethod
+    def _validate_as_of(cls, value: object) -> object:
+        try:
+            if isinstance(value, str):
+                return parse_utc_iso(value)
+            if hasattr(value, "tzinfo"):
+                return validate_as_of_utc(value)  # type: ignore[arg-type]
+        except InvalidAsOfUtcError as exc:
+            raise ValueError(str(exc)) from exc
+        raise ValueError("as_of_utc must be an ISO-8601 UTC string or UTC datetime")
+
+    @field_validator("max_events", mode="before")
+    @classmethod
+    def _reject_bool_max_events(cls, value: object) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("max_events must be an integer between 1 and 3")
+        return value
+
+    @field_validator("regions", mode="before")
+    @classmethod
+    def _validate_optional_regions(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("regions must be a string or null")
+        try:
+            normalized, _parts = normalize_odds_regions(value)
+        except AdapterValidationError as exc:
+            raise ValueError(str(exc)) from exc
+        return normalized
+
+
+class HighProbAnalysisResponse(BaseModel):
+    """Strict output payload returned by POST /api/v1/leagues/{league_id}/analyze/high-prob."""
+
+    model_config = STRICT
+
+    league_id: LeagueId
+    as_of_utc: UtcDatetime
+    mode: AnalysisMode = AnalysisMode.HIGH_PROB_ALTERNATES
+    games_analyzed: int = Field(ge=0)
+    total_signals: int = Field(ge=0)
+    approved_signals: int = Field(ge=0)
+    daily_exposure_used_fraction: float = Field(ge=0.0, le=0.06 + 1e-12)
+    partial: bool
+    hard_cap_blocked: bool
+    game_results: tuple[GameAnalysisResult, ...]
+    quota_summary: HighProbQuotaSummary
+    warnings: tuple[str, ...] = ()
+
+
 __all__ = [
+    "ALLOWED_ODDS_REGIONS",
+    "DEFAULT_HIGH_PROB_POLICIES",
     "DEFAULT_LEAGUE_SANITY_POLICIES",
     "AblationReport",
     "AblationVariantResult",
+    "AnalysisMode",
+    "AnalyzeHighProbRequest",
     "AutoSettleReport",
     "BlendEvaluationReport",
     "BlendSpace",
@@ -696,6 +909,11 @@ __all__ = [
     "ClosingOddsCaptureReport",
     "DailySyncReport",
     "GoLiveProgressSummary",
+    "HighProbAnalysisResponse",
+    "HighProbBudgetResponse",
+    "HighProbFilterAudit",
+    "HighProbPolicy",
+    "HighProbQuotaSummary",
     "IngestionBatchReport",
     "InjuryStatus",
     "LeagueInjuriesSnapshot",
@@ -718,4 +936,5 @@ __all__ = [
     "TeamInjuryReport",
     "TrainingCliReport",
     "compute_canonical_payload_sha256",
+    "normalize_odds_regions",
 ]

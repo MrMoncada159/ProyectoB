@@ -69,6 +69,31 @@
           </div>
         </div>
         <div id="simple-schedule-feedback" class="schedule-feedback" aria-live="polite"></div>
+        <div class="analysis-mode-bar" role="group" aria-label="Modo de analisis">
+          <div class="mode-toggle">
+            <button type="button" id="btn-mode-standard" class="mode-btn is-active" data-analysis-mode="standard" aria-pressed="true">Estandar</button>
+            <button type="button" id="btn-mode-high-prob" class="mode-btn" data-analysis-mode="high_prob_alternates" aria-pressed="false">Alta Probabilidad (&gt;= 67%)</button>
+          </div>
+          <div id="high-prob-controls" class="high-prob-controls" hidden>
+            <div class="field high-prob-field">
+              <label for="high-prob-regions">Regiones Odds API</label>
+              <select id="high-prob-regions" name="high_prob_regions">
+                <option value="eu">eu (~2 creditos/ev, Pinnacle)</option>
+                <option value="us">us (~2 creditos/ev)</option>
+                <option value="eu,us">eu,us (~4 creditos/ev)</option>
+              </select>
+            </div>
+            <div class="field high-prob-field">
+              <label for="high-prob-max-events">Max eventos (jornada)</label>
+              <select id="high-prob-max-events" name="high_prob_max_events">
+                <option value="1">1 evento</option>
+                <option value="2" selected>2 eventos</option>
+                <option value="3">3 eventos (tope)</option>
+              </select>
+            </div>
+          </div>
+          <div id="high-prob-quota-notice" class="high-prob-notice" aria-live="polite" hidden></div>
+        </div>
         <div class="simple-analyze-grid">
           <div class="field">
             <label for="simple-game-select">Partido programado</label>

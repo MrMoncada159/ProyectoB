@@ -1,5 +1,5 @@
 /**
- * Relative-origin REST client covering strictly the 15 /api/v1 endpoints.
+ * Relative-origin REST client covering strictly the 17 /api/v1 endpoints.
  * Only GET and POST verbs are permitted (zero mutating edit/remove verbs).
  */
 
@@ -223,6 +223,28 @@ export function createApiClient(fetchImpl) {
         "POST",
         `/api/v1/leagues/${encodeSegment(leagueId)}/games/refresh`,
         payload && typeof payload === "object" ? payload : {}
+      );
+    },
+
+    // 16. GET /api/v1/leagues/{league_id}/high-prob/budget
+    getHighProbBudget(leagueId, params = {}) {
+      const qs = buildQuery({
+        as_of_utc: params && typeof params === "object" ? params.as_of_utc : undefined,
+        game_id: params && typeof params === "object" ? params.game_id : undefined,
+        regions: params && typeof params === "object" ? params.regions : undefined,
+      });
+      return requestJson(
+        "GET",
+        `/api/v1/leagues/${encodeSegment(leagueId)}/high-prob/budget${qs}`
+      );
+    },
+
+    // 17. POST /api/v1/leagues/{league_id}/analyze/high-prob
+    analyzeHighProb(leagueId, payload) {
+      return requestJson(
+        "POST",
+        `/api/v1/leagues/${encodeSegment(leagueId)}/analyze/high-prob`,
+        payload
       );
     },
   });

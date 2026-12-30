@@ -249,3 +249,43 @@ export function sanitizePracticeCurrency(rawCurrency) {
 export function sanitizeViewMode(rawMode) {
   return rawMode === "advanced" ? "advanced" : "simple";
 }
+
+export const ALTERNATE_REGION_OPTIONS = Object.freeze(["eu", "us", "eu,us"]);
+const ALTERNATE_REGION_SET = new Set(ALTERNATE_REGION_OPTIONS);
+
+/**
+ * Normalize analysis mode between "standard" and "high_prob_alternates".
+ * @param {unknown} rawMode
+ * @returns {"standard" | "high_prob_alternates"}
+ */
+export function sanitizeAnalysisMode(rawMode) {
+  return rawMode === "high_prob_alternates" ? "high_prob_alternates" : "standard";
+}
+
+/**
+ * Normalize allowed alternate odds regions (defaults to "eu" per Spec 15 Q4).
+ * @param {unknown} rawRegions
+ * @returns {"eu" | "us" | "eu,us"}
+ */
+export function sanitizeAlternateRegions(rawRegions) {
+  if (typeof rawRegions === "string") {
+    const cleaned = rawRegions.trim().toLowerCase();
+    if (ALTERNATE_REGION_SET.has(cleaned)) {
+      return /** @type {"eu" | "us" | "eu,us"} */ (cleaned);
+    }
+  }
+  return "eu";
+}
+
+/**
+ * Clamp max alternate events per request strictly to [1, 3] (default 2).
+ * @param {unknown} rawMax
+ * @returns {1 | 2 | 3}
+ */
+export function sanitizeHighProbMaxEvents(rawMax) {
+  const num = Number(rawMax);
+  if (num === 1 || num === 2 || num === 3) {
+    return /** @type {1 | 2 | 3} */ (num);
+  }
+  return 2;
+}

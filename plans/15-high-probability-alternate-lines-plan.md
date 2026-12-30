@@ -1,0 +1,89 @@
+# PLAN 15 — Modo Alta Probabilidad (`>= 67 %`) con Líneas Alternativas (`15-high-probability-alternate-lines`)
+
+| Campo | Valor |
+|---|---|
+| ID | `15-high-probability-alternate-lines-plan` |
+| Spec asociada | `specs/15-high-probability-alternate-lines.md` (v1.0.0, APROBADA) |
+| ADR | `ADR-0019` (Aceptada) |
+| Estado | 🟢 APROBADO (implementado y verificado; DoD 13/13 en verde) |
+| Fecha | `2026-12-29` |
+| Cobertura exigida | `≥ 90 %` líneas y ramas en `backend/pipeline/`; `≥ 85 %` líneas y ramas en `backend/web/`; `≥ 80 %` L/R/F en Node v26 sobre los 7 módulos puros de `frontend/js/`; regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes |
+
+> **Regla SDD:** Ningún archivo de código, fixture ni test en `backend/`, `frontend/` o `tests/` se crea o edita hasta recibir `APROBADO PLAN 15` y `APROBADAS TASKS 15`.
+
+---
+
+## 1. Cero dependencias nuevas e inmutabilidad estricta
+
+- **Cero cambios** en `pyproject.toml`, `.env.example`, `configs/leagues/*.yaml`, esquema/triggers SQLite ni en los 8 paquetes cerrados de Specs `01–06` (`core_math`, `leagues`, `adapters`, `modeling`, `odds`, `gemini`, `services`, `api`).
+- **Exactamente `3` archivos `.py`** en `backend/web/` (`__init__.py`, `app.py`, `runtime.py`).
+- **Exactamente `10` archivos** en `frontend/` (CSP `'self'`, cero CDN, cero `<style>` / `style=` inline, cero `npm`/bundler/secretos).
+- **Cero llamadas a `/events/{eventId}/odds`** desde el Modo Estándar ni al cargar `/`.
+- **Cero relajación de topes constitucionales** (`Kelly <= 0.25x`, `stake <= 2.0 %` NBA/Euroliga y `1.5 %` NCAAB, `exposición diaria <= 6.0 %`, `EV sanity rail <= 15.0 %`).
+
+---
+
+## 2. Arquitectura exacta de cambios archivo por archivo
+
+| Archivo | Cambios exactos |
+|---|---|
+| `backend/pipeline/contracts.py` | - Añadir `AnalysisMode(StrEnum)` (`standard`, `high_prob_alternates`).<br>- Añadir `HighProbPolicy(BaseModel)` (`STRICT`, `min_blended_prob=0.67`, `min_ev_pct_override=None`, `max_alt_overround=1.08`, `min_consensus_books_without_sharp=2`, `max_events_per_request=3`, `daily_quota_reserve=2`, `alternate_regions="eu"`, `alternate_cache_ttl_seconds=1800`, `include_qualifying_main_lines=True`).<br>- Añadir `DEFAULT_HIGH_PROB_POLICIES: Mapping[LeagueId, HighProbPolicy]` en `MappingProxyType` con entradas aisladas para `NBA`, `EUROLEAGUE` y `NCAAB` (`alternate_regions="eu"`, `Q2–Q4`).<br>- Añadir `HighProbFilterAudit`, `HighProbQuotaSummary`, `HighProbBudgetResponse`, `AnalyzeHighProbRequest` (`max_events: int = Field(default=2, ge=1, le=3)`, `regions` opcional validada) y `HighProbAnalysisResponse` (`STRICT`). |
+| `backend/pipeline/high_prob_alternates.py` | **Nuevo módulo aislado:**<br>- `ALLOWED_ODDS_REGIONS = ("eu", "us", "us2", "uk", "au")` y `normalize_odds_regions(raw: str | None, default_regions: str) -> tuple[str, tuple[str, ...]]`: valida formato coma-separado, deduplica preservando orden determinista y lanza `AdapterValidationError` ante región vacía o desconocida.<br>- `estimate_alt_credits_per_event(regions_tuple) -> int`: devuelve `2 * len(regions_tuple)` (`alternate_spreads` + `alternate_totals`).<br>- `build_alternate_odds_cache_key(*, league_config, odds_event_id, regions) -> str`: construye la misma `cache_key` SHA-256 de `ResilientHttpClient` (sin incluir `apiKey`, usando `regions`, `markets="alternate_spreads,alternate_totals"`, `oddsFormat="decimal"`, `dateFormat="iso"`).<br>- `build_league_odds_cache_key(*, league_config, regions="eu,us") -> str`: helper read-only para inspeccionar si el `/odds` principal de la liga está cacheado.<br>- `filter_alternate_consensus_by_vig(*, consensus, policy, sharp_bookmakers) -> tuple[MarketConsensus | None, str | None, HighProbFilterAudit | None]`: filtra `consensus.quotes` conservando solo `quote.devig.overround <= policy.max_alt_overround + OVERROUND_TOL`; si `kept` está vacío devuelve `(None, "high_vig", None)`; prioriza casa *sharp* (`pinnacle > circa > bookmaker`), y en su defecto exige `len(kept) >= policy.min_consensus_books_without_sharp` o devuelve `(None, "no_sharp_consensus", None)`; **recalcula** `reference_fair_prob_a/b`, `reference_fair_odds_a/b`, `best_side_a` y `best_side_b` exclusivamente desde `kept` (`Power` de-vig ya validado en cada `quote`).<br>- `merge_event_with_alternates(main_event, alt_event) -> NormalizedOddsEvent`: combina los `MarketConsensus` principales (`is_alternate=False`) de `main_event` con los alternativos (`is_alternate=True`) de `alt_event` sin duplicar líneas.<br>- `get_high_prob_budget(*, container, league_config, as_of_utc, game_id=None, regions=None, policy=None) -> HighProbBudgetResponse`: **100 % read-only (`0` llamadas HTTP)**. Lee `api_usage_log`, evalúa `remaining`, `can_fetch_live = mock_mode or (remaining > daily_quota_reserve)`, y si se proporciona `game_id` comprueba en caché de liga (`mode=ro`/SQLite) si ya existe `odds_event_id` mapeado y si su entrada de alternativas está fresca dentro de `1800 s` (`target_cached = True/False/None`).<br>- `analyze_high_prob_alternates(*, container, league_config, as_of_utc, request, policy=None, image=None) -> HighProbAnalysisResponse`:<br>  1. Valida `as_of_utc`, `regions`, aislamiento por liga y `fit_as_of_utc <= as_of_utc <= tipoff_utc`.<br>  2. Obtiene partidos programados y `fetch_league_odds(league_config)` (reutilizando caché existente), empareja determinísticamente con `match_odds_events_to_games`. Si `game_id` está indicado y no hay partido/match, lanza `SignalNotFoundError` (`404`).<br>  3. Ordena partidos emparejados por `(tipoff_utc, game_id)` y recorta a `1` (si `game_id`) o `min(request.max_events, policy.max_events_per_request)`.<br>  4. Por cada evento: primero verifica `SQLiteCacheStore.get_cached(cache_key)` con TTL `policy.alternate_cache_ttl_seconds` (`1800 s`); si está fresca en `MOCK_MODE=false`, parsea con `normalize_event_odds_payload` (`0` llamadas HTTP, `events_served_from_cache += 1`). Si `mock_mode=True`, llama `odds_client.fetch_event_alternate_odds` (fixtures offline, `events_served_from_cache += 1`, `0` créditos). Si no está fresca en `mock_mode=False`, verifica `remaining > policy.daily_quota_reserve`; si no alcanza, detiene fetch live (`partial=True`, `hard_cap_blocked=True`, `skipped_due_to_reserve += 1`, aviso visible). En caso contrario invoca `odds_client.fetch_event_alternate_odds(..., regions=regions_norm)` e incrementa `events_fetched_live += 1`.<br>  5. Para cada partido con datos cargados, construye features causales (`FeatureBuilder`), proyecta (`project`), aplica filtro de *vig* a las alternativas, combina con principales (si `include_qualifying_main_lines`), aplica `blend_outcome_probabilities` (Spec 14) y **doble puerta estricta** (`p_blended >= policy.min_blended_prob` Y `ev_eff.ev_pct >= min_ev_applied`), contando descartes (`discarded_high_vig`, `discarded_no_sharp_consensus`, `discarded_low_prob`, `discarded_low_ev`) **sin persistir descartes**.<br>  6. Deduplica calificadas por `(market, selection)` (`(-ev_eff.ev_pct, -p_blended, -decimal_odds, not is_sharp, abs(sel_line), bookmaker_key)`), consulta exposición acumulada y lados `APROBAR` del día UTC en `paper_repo` con `dedup_group_by_alternate=False` (protección cruzada con Modo Estándar), aplica tope por partido (`2.0 %`/`1.5 %`), Kelly fraccional, cortacircuitos, riel `EV > 15.0 %` y Gemini + lesiones ESPN (Spec 10) solo si `math_passed=True` (o `manual_override=True`).<br>  7. Persiste únicamente las señales calificadas con `raw_odds_json["sanity_guard"]` **y** `raw_odds_json["high_prob_filter"]` inmutables. Devuelve `HighProbAnalysisResponse` con embudo completo en `quota_summary`. |
+| `backend/pipeline/__init__.py` | - Re-exportar `ALLOWED_ODDS_REGIONS`, `AnalysisMode`, `AnalyzeHighProbRequest`, `DEFAULT_HIGH_PROB_POLICIES`, `HighProbAnalysisResponse`, `HighProbBudgetResponse`, `HighProbFilterAudit`, `HighProbPolicy`, `HighProbQuotaSummary`, `analyze_high_prob_alternates`, `build_alternate_odds_cache_key`, `filter_alternate_consensus_by_vig`, `get_high_prob_budget`, `normalize_odds_regions`. |
+| `backend/web/app.py` | - Registrar 2 endpoints aditivos (`len(py_files) == 3`):<br>  1. `GET /api/v1/leagues/{league_id}/high-prob/budget` (`as_of_utc`, `game_id`, `regions` opcionales) → `HighProbBudgetResponse`.<br>  2. `POST /api/v1/leagues/{league_id}/analyze/high-prob` (body `AnalyzeHighProbRequest`) → `HighProbAnalysisResponse`.<br>- Reutilizar `require_league_config`, `_resolve_optional_as_of_utc` y los exception handlers existentes (cero cambios en `backend/api/`). |
+| `tests/fixtures/web/{nba,euroleague,ncaab}/alternate_odds.json` | - Conservar las entradas `*-web-1` existentes e incorporar `*-web-2` y `*-web-3` con escaleras multi-casa realistas (una referencia *sharp* de bajo *vig* `<= 4.2 %` + casa *soft* con *line shopping*, una casa *soft* de margen abusivo `~13 %`, una cuota corta `~1.34–1.35` con `EV < min_ev`, una línea entera `.0` y una de cuarto `.25`/`.75`). |
+| `frontend/index.html` | - En Paso 2 (`Modo Simple`), añadir selector segmentado accesible **Estándar** vs **Alta Probabilidad (`>= 67 %`)** (`data-analysis-mode`), controles compactos de región (`eu` default / `us` / `eu,us`) y tope de eventos para jornada (`1–3`, default `2`), y contenedor `#high-prob-quota-notice` (`aria-live="polite"`). Sin `<style>` ni `style=` inline; preservando todos los IDs actuales. |
+| `frontend/styles.css` | - Estilos responsive (`360px–640px`, `641px–1024px`, `>1024px`) para el selector segmentado (`min-height: 44px`, grid `2` columnas en móvil), panel `#high-prob-quota-notice`, controles `#high-prob-controls` y badges `.badge-high-prob` / embudo de descartes. |
+| `frontend/js/guards.mjs` | - Añadir `sanitizeAnalysisMode(raw)` (`"standard"` / `"high_prob_alternates"`) y `sanitizeAlternateRegions(raw)` (`"eu"` / `"us"` / `"eu,us"`). |
+| `frontend/js/api_client.mjs` | - Añadir métodos `16` y `17`: `getHighProbBudget(leagueId, params)` (`GET`) y `analyzeHighProb(leagueId, payload)` (`POST`). Solo `GET`/`POST` relativos `/api/v1/...`. |
+| `frontend/js/state.mjs` | - Añadir slices `analysisMode: "standard"`, `highProbRegions: "eu"`, `highProbMaxEvents: 2`, `highProbBudget: null`, `highProbSummary: null`.<br>- En `SELECT_LEAGUE`, purgar `highProbBudget: null` y `highProbSummary: null` (`INV-UI-07`). |
+| `frontend/js/explainers.mjs` | - Leer defensivamente `raw_odds_json.high_prob_filter` en `extractTechnicalDetails`.<br>- Añadir `renderHighProbQuotaNotice(budget)` (cuota restante, reserva protegida, créditos estimados por evento o `0 — en caché`, nota honesta de `0` resultados frecuentes).<br>- En `renderSingleSimpleCard` y `renderSimpleSignalCards`: destacar `Alta Probabilidad (>= 67 %)`, `Prob. estimada`, `Cuota`, `EV%`; mostrar filas de `high_prob_filter` (`vig` de referencia, casas válidas vs. descartadas) dentro de `<details>`; y cuando `quota_summary` exista y haya `0` señales, renderizar el embudo de descartes en español —todo escapado con `escapeHtml`. |
+| `frontend/js/app.mjs` | - Conectar el selector de modo, región y `max_events`; al pasar a `high_prob_alternates` (o cambiar liga/partido/región en ese modo), refrescar `GET /high-prob/budget` (`0` red externa); y en los botones `Analizar partido seleccionado` / `Analizar jornada completa`, delegar a `analyzeHighProb` si el modo activo es `high_prob_alternates` o mantener `analyzeGame`/`analyzeSlate` si es `standard`. |
+| `tests/test_pipeline_high_prob.py` | **Nueva suite offline (`T01–T05`, `E01–E13`):** `socket.socket` bloqueado. |
+| `tests/test_web_e2e.py` | Extender `T06` con pruebas de `GET /high-prob/budget` y `POST /analyze/high-prob` en `MOCK_MODE=true` y fail-closed en `MOCK_MODE=false`, más higiene `len(py_files) == 3` y `len(fe_files) == 10`. |
+| `tests/frontend/*.test.mjs` | Actualizar `api_client.test.mjs` (`17` endpoints / conteo de llamadas), y añadir tests en `guards.test.mjs`, `state_renderers.test.mjs` y `explainers.test.mjs` (`T07`, `E14`, anti-XSS y embudo `0` resultados). |
+
+---
+
+## 3. Trampas técnicas y mitigaciones exactas
+
+| Trampa / Detalle | Riesgo | Mitigación exacta |
+|---|---|---|
+| TTL de `1800 s` sin editar `backend/odds/client.py` (Spec 04 cerrada) | `TheOddsApiClient.fetch_event_alternate_odds` pasa `league_config.cache_ttl_seconds` (`900`/`1200`) a `ResilientHttpClient` | `analyze_high_prob_alternates` consulta primero `SQLiteCacheStore.get_cached(build_alternate_odds_cache_key(...))` usando ventana `now < fetched_at_utc + timedelta(seconds=policy.alternate_cache_ttl_seconds)` (`1800 s`), y normaliza localmente vía `normalize_event_odds_payload` con `0` llamadas HTTP cuando está fresca; así se honran `1800 s` sin tocar Spec 04. |
+| `GET /high-prob/budget` debe hacer `0` llamadas HTTP | Llamar `fetch_league_odds` en un `GET` gastaría cuota antes de que el usuario confirme | Inspeccionar solo `api_usage_log` y entradas existentes de `http_response_cache` (buscando la clave de liga más reciente de `"eu,us"` si existe) para estimar `target_cached`; si no hay entrada previa en caché, devolver `target_cached = None` y explicar `1 llamada / ~2 créditos` si se consulta en vivo. |
+| Recalcular `best_side_a` / `best_side_b` tras filtrar por *vig* | Reutilizar `consensus.best_side_a/b` permitiría ejecutar una cuota de una casa descartada por *vig* abusivo | `filter_alternate_consensus_by_vig` reconstruye `MarketConsensus` completo (referencia y `best_side_a/b`) únicamente a partir de `kept_quotes`. |
+| Colisión cross-mode de deduplicación | Spec 14 agrupa por `(market, is_alternate, selection)`; un `APROBAR` estándar y otro alternativo sumarían doble exposición en el mismo lado | `_query_game_approved_exposure_today(..., dedup_group_by_alternate=False)` en `high_prob_alternates.py` verifica tanto exposición total del día UTC como lados `(market, selection)` ya aprobados en **cualquier** modo. |
+| `MockOddsClient` y regiones | En `MOCK_MODE=true`, `MockOddsClient` ignora `regions` y devuelve fixtures locales | `analyze_high_prob_alternates` trata `mock_mode=True` como `events_served_from_cache += 1`, `events_fetched_live = 0`, `estimated_credits_used = 0` y no abre sockets. |
+| Compatibilidad con `api_client.test.mjs` | El test verifica `calls.length === 23` y `"15 /api/v1 endpoints"` | Actualizar limpiamente el test para cubrir los `17` endpoints (`getHighProbBudget` y `analyzeHighProb`) y validar rutas relativas `GET`/`POST`. |
+| Compatibilidad con `test_web_e2e.py` | `test_t08_static_hygiene_backend_web_and_frontend` impone `len(py_files) == 3`, `len(fe_files) == 10` y cero `style=` / CDN / `http://` | Editar únicamente archivos ya existentes en `backend/web/` y `frontend/`, usar clases CSS puras en `styles.css` y mantener `index.html` limpio. |
+
+---
+
+## 4. Estrategia de pruebas (`T01–T07`, `E01–E14`)
+
+- **`tests/test_pipeline_high_prob.py` (`T01–T05`):**
+  - `T01` (`E01–E03`, `E11`): fronteras exactas `p_blended = 0.6699` vs `0.6700`, `EV = 1.18 % < 2.0 %`, `EV = 16.5 % > 15.0 %` (`REVISION_MANUAL`, `stake_pct = 0.0`, `BLOCK -> DESCARTAR`), líneas enteras `.0` y cuartos `.25`/`.75`.
+  - `T02` (`E04–E05`): techo de *vig* `1.0801` vs `1.0800`, reconstrucción de `best_side_a/b` solo con cuotas limpias, consenso sin *sharp* con `1` vs `2` casas *soft*.
+  - `T03` (`E06–E09`, `E13`): hit de caché `1800 s` = `0` HTTP, reserva diaria a mitad de lote (`partial=True`, `hard_cap_blocked=True`), `max_events = 4`/`0`/región inválida (`422`), Modo Estándar = `0` llamadas a `fetch_event_alternate_odds`, `MOCK_MODE=false` sin fallback a mock.
+  - `T04` (`E10`, `E12`): bloqueo cross-mode `DUPLICATE_SIDE_BLOCKED`, tope combinado `<= 2.0 %` (`NBA`) / `<= 1.5 %` (`NCAAB`), jornada sin resultados (`total_signals = 0` + embudo exacto), `raw_odds_json` con `sanity_guard` y `high_prob_filter`.
+  - `T05`: aislamiento entre `nba`, `euroleague` y `ncaab`, y guardia causal `DataLeakageError` (`as_of_utc > tipoff_utc` o `fit_as_of_utc > as_of_utc`).
+- **`tests/test_web_e2e.py` (`T06`):** `GET /high-prob/budget` (`200`, `404`, `422`), `POST /analyze/high-prob` en `MOCK_MODE=true` y fail-closed en `MOCK_MODE=false`, `0` secretos, `len(py_files) == 3`, `len(fe_files) == 10`.
+- **`tests/frontend/*.test.mjs` (`T07`, `E14`):** `17` endpoints en `api_client.mjs`, sanitizadores en `guards.mjs`, purga `SELECT_LEAGUE` en `state.mjs`, banner `/high-prob/budget`, badge `Alta Probabilidad (>= 67 %)`, detalles de `vig`, embudo `0` resultados y anti-XSS en `explainers.mjs`.
+
+---
+
+## 5. Puerta DoD obligatoria (13 verificaciones en PowerShell)
+
+1. `node --test --experimental-test-coverage --test-coverage-include="frontend/js/*.mjs" --test-coverage-exclude="frontend/js/app.mjs" --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 tests/frontend/*.test.mjs`
+2. `.\.venv\Scripts\pytest.exe --cov=backend --cov-branch --cov-fail-under=0 -v`
+3. `.\.venv\Scripts\coverage.exe report --include="backend/core_math/*" --fail-under=95`
+4. `.\.venv\Scripts\coverage.exe report --include="backend/leagues/*" --fail-under=90`
+5. `.\.venv\Scripts\coverage.exe report --include="backend/adapters/*" --fail-under=85`
+6. `.\.venv\Scripts\coverage.exe report --include="backend/modeling/*" --fail-under=90`
+7. `.\.venv\Scripts\coverage.exe report --include="backend/odds/*" --fail-under=85`
+8. `.\.venv\Scripts\coverage.exe report --include="backend/gemini/*" --fail-under=85`
+9. `.\.venv\Scripts\coverage.exe report --include="backend/services/*" --fail-under=90`
+10. `.\.venv\Scripts\coverage.exe report --include="backend/api/*" --fail-under=90`
+11. `.\.venv\Scripts\coverage.exe report --include="backend/web/*" --fail-under=85`
+12. `.\.venv\Scripts\coverage.exe report --include="backend/pipeline/*" --fail-under=90`
+13. `.\.venv\Scripts\mypy.exe --strict backend/core_math backend/leagues backend/adapters backend/modeling backend/odds backend/gemini backend/services backend/api backend/web backend/pipeline`

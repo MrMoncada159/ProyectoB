@@ -8,6 +8,7 @@ import {
   formatLineMovementSummary,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
+  renderHighProbQuotaNotice,
   renderScheduleFeedback,
   renderSimpleSignalCards,
   summarizeMatchupInjuries,
@@ -759,5 +760,143 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
       extractTechnicalDetails({ raw_odds_json: JSON.stringify({ other: 1 }) }).sanityGuard,
       null
     );
+  });
+
+  it("Spec 15 T07/E14: renders high-prob quota notice, badge, vig details, zero-result funnel, and XSS safety", () => {
+    assert.equal(renderHighProbQuotaNotice(null).includes("Consultando presupuesto"), true);
+    const mockNotice = renderHighProbQuotaNotice({
+      mock_mode: true,
+      odds_api_used: 0,
+      odds_api_limit: 15,
+      odds_api_remaining: 15,
+      daily_quota_reserve: 2,
+      min_blended_prob: 0.67,
+      min_ev_pct_applied: 2.0,
+      max_alt_overround: 1.08,
+      alternate_regions: "eu",
+      estimated_credits_per_uncached_event: 2,
+      target_cached: true,
+      can_fetch_live: true,
+      warnings: [],
+    });
+    assert.equal(mockNotice.includes("MOCK_MODE activo"), true);
+    assert.equal(mockNotice.includes("67%"), true);
+
+    const blockedNotice = renderHighProbQuotaNotice(
+      {
+        mock_mode: false,
+        odds_api_used: 13,
+        odds_api_limit: 15,
+        odds_api_remaining: 2,
+        daily_quota_reserve: 2,
+        min_blended_prob: 0.67,
+        min_ev_pct_applied: 2.0,
+        max_alt_overround: 1.08,
+        alternate_regions: "eu",
+        estimated_credits_per_uncached_event: 2,
+        target_cached: false,
+        can_fetch_live: false,
+        warnings: [`Reserva protegida ${XSS}`],
+      },
+      3
+    );
+    assert.equal(blockedNotice.includes("banner-error"), true);
+    assert.equal(blockedNotice.includes("tope jornada: 3"), true);
+    assert.equal(blockedNotice.includes("<script>"), false);
+    assert.equal(blockedNotice.includes("&lt;script&gt;"), true);
+
+    const cachedLiveNotice = renderHighProbQuotaNotice({
+      mock_mode: false,
+      odds_api_used: 3,
+      odds_api_limit: 15,
+      odds_api_remaining: 12,
+      daily_quota_reserve: 2,
+      target_cached: true,
+      can_fetch_live: true,
+    });
+    assert.equal(cachedLiveNotice.includes("cache fresca"), true);
+
+    const zeroHtml = renderSimpleSignalCards({
+      mode: "high_prob_alternates",
+      signals: [],
+      warnings: [`sin datos ${XSS}`],
+      quota_summary: {
+        candidates_evaluated: 12,
+        discarded_high_vig: 2,
+        discarded_no_sharp_consensus: 1,
+        discarded_low_prob: 5,
+        discarded_low_ev: 4,
+        qualifying_persisted: 0,
+        events_served_from_cache: 1,
+        events_fetched_live: 0,
+        estimated_credits_used: 0,
+        alternate_regions: "eu",
+      },
+    });
+    assert.equal(zeroHtml.includes("Embudo Alta Probabilidad"), true);
+    assert.equal(zeroHtml.includes("Descartadas por vig: 2"), true);
+    assert.equal(zeroHtml.includes("Prob. insuficiente: 5"), true);
+    assert.equal(zeroHtml.includes("EV insuficiente: 4"), true);
+    assert.equal(zeroHtml.includes("<script>"), false);
+
+    const hpCardHtml = renderSimpleSignalCards({
+      mode: "high_prob_alternates",
+      signals: [
+        {
+          signal_id: 201,
+          game_id: "g-hp-1",
+          market: "spread",
+          selection: "home",
+          line: 6.5,
+          is_alternate: true,
+          verdict: "APROBAR",
+          bookmaker_key: "draftkings",
+          decimal_odds: 1.5,
+          model_prob: 0.69,
+          market_fair_prob: 0.6728,
+          fair_odds: 1.449,
+          ev_pct: 3.5,
+          recommended_stake_pct: 1.4,
+          stake_pct: 1.4,
+          breakers: [],
+          raw_odds_json: JSON.stringify({
+            high_prob_filter: {
+              mode: "high_prob_alternates",
+              min_blended_prob: 0.67,
+              min_ev_pct_applied: 2.0,
+              max_alt_overround: 1.08,
+              reference_overround: 1.0334,
+              reference_margin_pct: 3.34,
+              kept_books_count: 2,
+              discarded_high_vig_books_count: 1,
+            },
+          }),
+        },
+        {
+          signal_id: 202,
+          game_id: "g-hp-xss",
+          market: "total",
+          selection: "over",
+          line: 210.5,
+          is_alternate: true,
+          verdict: "DESCARTAR",
+          bookmaker_key: "draftkings",
+          decimal_odds: 1.45,
+          breakers: ["ev_below_min"],
+          raw_odds_json: JSON.stringify({
+            high_prob_filter: {
+              mode: XSS,
+              kept_books_count: -2,
+              discarded_high_vig_books_count: -1,
+            },
+          }),
+        },
+      ],
+    });
+    assert.equal(hpCardHtml.includes("Alta Probabilidad (&gt;= 67%)"), true);
+    assert.equal(hpCardHtml.includes("Prob. estimada"), true);
+    assert.equal(hpCardHtml.includes("Calidad de margen (vig)"), true);
+    assert.equal(hpCardHtml.includes("descartadas por vig 1"), true);
+    assert.equal(hpCardHtml.includes("<script>"), false);
   });
 });

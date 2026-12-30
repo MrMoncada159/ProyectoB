@@ -34,7 +34,14 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     state = reduceState(state, { type: "SET_LEAGUES", payload: [{ config: { league_id: "nba" } }] });
     state = reduceState(state, { type: "SET_AS_OF_UTC", payload: "2027-07-17T16:00:00Z" });
     state = reduceState(state, { type: "SET_LEAGUE_STATUS", payload: { league_id: "nba" } });
-    state = reduceState(state, { type: "SET_ANALYSIS", payload: { warnings: ["w1"] } });
+    state = reduceState(state, { type: "SET_ANALYSIS_MODE", payload: "high_prob_alternates" });
+    state = reduceState(state, { type: "SET_HIGH_PROB_REGIONS", payload: "us" });
+    state = reduceState(state, { type: "SET_HIGH_PROB_MAX_EVENTS", payload: 3 });
+    state = reduceState(state, { type: "SET_HIGH_PROB_BUDGET", payload: { odds_api_remaining: 10 } });
+    state = reduceState(state, {
+      type: "SET_ANALYSIS",
+      payload: { warnings: ["w1"], quota_summary: { qualifying_persisted: 0 } },
+    });
     state = reduceState(state, { type: "ADD_WARNING", payload: "w2" });
     state = reduceState(state, { type: "ADD_WARNING", payload: "w2" });
     state = reduceState(state, { type: "ADD_WARNING", payload: "" });
@@ -60,7 +67,12 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     assert.equal(switched.signalsResponse, null);
     assert.equal(switched.selectedSignal, null);
     assert.equal(switched.metrics, null);
+    assert.equal(switched.highProbBudget, null);
+    assert.equal(switched.highProbSummary, null);
     assert.equal(switched.leagueWarnings.length, 0);
+    assert.equal(switched.analysisMode, "high_prob_alternates");
+    assert.equal(switched.highProbRegions, "us");
+    assert.equal(switched.highProbMaxEvents, 3);
   });
 
   it("renders MOCK_MODE, Hard Cap, and stale warnings safely escaped (E01, E02, E03, E06)", () => {

@@ -9,6 +9,7 @@ import {
   formatFriendlyApiError,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
+  renderHighProbQuotaNotice,
   renderScheduleFeedback,
   renderSimpleSignalCards,
 } from "./explainers.mjs";
@@ -198,6 +199,40 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
     syncGameSelect(doc, state.scheduledGames, state.selectedGameId, state.scheduleDateFilter);
 
+    const isHighProb = state.analysisMode === "high_prob_alternates";
+    const btnStd = byId(doc, "btn-mode-standard");
+    const btnHp = byId(doc, "btn-mode-high-prob");
+    const hpControls = byId(doc, "high-prob-controls");
+    const hpNotice = byId(doc, "high-prob-quota-notice");
+    const hpRegions = byId(doc, "high-prob-regions");
+    const hpMaxEv = byId(doc, "high-prob-max-events");
+    if (btnStd) {
+      btnStd.classList.toggle("is-active", !isHighProb);
+      btnStd.setAttribute("aria-pressed", isHighProb ? "false" : "true");
+    }
+    if (btnHp) {
+      btnHp.classList.toggle("is-active", isHighProb);
+      btnHp.setAttribute("aria-pressed", isHighProb ? "true" : "false");
+    }
+    if (hpControls) {
+      hpControls.hidden = !isHighProb;
+    }
+    if (hpNotice) {
+      hpNotice.hidden = !isHighProb;
+      if (isHighProb) {
+        hpNotice.innerHTML = renderHighProbQuotaNotice(
+          state.highProbBudget,
+          state.highProbMaxEvents
+        );
+      }
+    }
+    if (hpRegions && hpRegions.value !== state.highProbRegions) {
+      hpRegions.value = state.highProbRegions;
+    }
+    if (hpMaxEv && Number(hpMaxEv.value) !== state.highProbMaxEvents) {
+      hpMaxEv.value = String(state.highProbMaxEvents);
+    }
+
     const safeGate = state.leagueStatus?.go_live_gate
       ? evaluateSafeReadiness(state.leagueStatus.go_live_gate)
       : { status: "EN_PRUEBAS", inconsistent: false };
@@ -339,6 +374,9 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     });
     dispatch({ type: "SET_INJURIES", payload: injuriesResp });
     dispatch({ type: "SET_LINE_MOVEMENTS", payload: movementsResp });
+    if (state.analysisMode === "high_prob_alternates") {
+      void refreshHighProbBudget();
+    }
   }
 
   async function runSafe(task) {
@@ -418,8 +456,51 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     });
   });
 
+  async function refreshHighProbBudget() {
+    if (state.analysisMode !== "high_prob_alternates") {
+      return;
+    }
+    const asOf = await ensureAsOfUtc();
+    if (!asOf) {
+      return;
+    }
+    const lid = state.activeLeagueId;
+    const budget = await client
+      .getHighProbBudget(lid, {
+        as_of_utc: asOf,
+        game_id: state.selectedGameId || undefined,
+        regions: state.highProbRegions,
+      })
+      .catch(() => null);
+    if (state.activeLeagueId === lid && state.analysisMode === "high_prob_alternates") {
+      dispatch({ type: "SET_HIGH_PROB_BUDGET", payload: budget });
+    }
+  }
+
   byId(doc, "simple-game-select")?.addEventListener("change", (event) => {
     dispatch({ type: "SET_SELECTED_GAME", payload: event.target.value });
+    if (state.analysisMode === "high_prob_alternates") {
+      void refreshHighProbBudget();
+    }
+  });
+
+  for (const modeBtnId of ["btn-mode-standard", "btn-mode-high-prob"]) {
+    byId(doc, modeBtnId)?.addEventListener("click", (event) => {
+      const nextMode = event.currentTarget?.getAttribute("data-analysis-mode") ?? "standard";
+      dispatch({ type: "SET_ANALYSIS_MODE", payload: nextMode });
+      if (nextMode === "high_prob_alternates") {
+        void refreshHighProbBudget();
+      }
+    });
+  }
+
+  byId(doc, "high-prob-regions")?.addEventListener("change", (event) => {
+    dispatch({ type: "SET_HIGH_PROB_REGIONS", payload: event.target.value });
+    void refreshHighProbBudget();
+  });
+
+  byId(doc, "high-prob-max-events")?.addEventListener("change", (event) => {
+    dispatch({ type: "SET_HIGH_PROB_MAX_EVENTS", payload: event.target.value });
   });
 
   function buildRefreshFeedback(resp) {
@@ -515,12 +596,19 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
   byId(doc, "btn-simple-analyze-slate")?.addEventListener("click", () => {
     void runSafe(async () => {
       const asOf = await ensureAsOfUtc();
-      const payload = {
-        as_of_utc: asOf,
-        include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
-        manual_override: false,
-      };
-      const result = await client.analyzeSlate(state.activeLeagueId, payload);
+      const result =
+        state.analysisMode === "high_prob_alternates"
+          ? await client.analyzeHighProb(state.activeLeagueId, {
+              as_of_utc: asOf,
+              max_events: state.highProbMaxEvents,
+              regions: state.highProbRegions,
+              manual_override: false,
+            })
+          : await client.analyzeSlate(state.activeLeagueId, {
+              as_of_utc: asOf,
+              include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
+              manual_override: false,
+            });
       dispatch({ type: "SET_ANALYSIS", payload: result });
       await refreshSystem();
       await refreshLeagueSlices();
@@ -538,14 +626,23 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       }
       const asOf = await ensureAsOfUtc();
       const newsRaw = byId(doc, "simple-news")?.value.trim() ?? "";
-      const payload = {
-        game_id: gameId,
-        as_of_utc: asOf,
-        include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
-        news_text: newsRaw || null,
-        manual_override: false,
-      };
-      const result = await client.analyzeGame(state.activeLeagueId, payload);
+      const result =
+        state.analysisMode === "high_prob_alternates"
+          ? await client.analyzeHighProb(state.activeLeagueId, {
+              as_of_utc: asOf,
+              game_id: gameId,
+              max_events: 1,
+              regions: state.highProbRegions,
+              news_text: newsRaw || null,
+              manual_override: false,
+            })
+          : await client.analyzeGame(state.activeLeagueId, {
+              game_id: gameId,
+              as_of_utc: asOf,
+              include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
+              news_text: newsRaw || null,
+              manual_override: false,
+            });
       dispatch({ type: "SET_ANALYSIS", payload: result });
       await refreshSystem();
       await refreshLeagueSlices();

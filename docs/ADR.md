@@ -696,3 +696,45 @@ La auditoría forense de solo lectura sobre `data/engine.db` (NBA `2026-2027`, `
 
 #### Verificación
 Casos `E01–E14` y `T01–T07` de `specs/14-market-sanity-and-per-game-cap.md`, los 13 checks del DoD (`node --test` `>= 80 %` L/R/F, `pytest` completo con los 10 umbrales de cobertura por ramas y `mypy --strict` sobre los 10 paquetes), `evaluate-blend` read-only sobre `data/engine.db` y promoción verificada de `data/models/nba.json` (`v2_plus_sos` a `50 / 300`).
+
+---
+
+## ADR-0019 — Modo Alta Probabilidad (`>= 67 %`) con Líneas Alternativas, Techo de Vig y Protección de Cuota The Odds API
+
+- **Estado:** Aceptada (2026-12-29, junto con APROBADA SPEC 15)
+- **Fecha:** 2026-12-29
+- **Spec relacionada:** `specs/15-high-probability-alternate-lines.md`
+
+#### Contexto
+La auditoría técnica y matemática realizada sobre `backend/odds/`, `backend/core_math/devig.py`, `backend/pipeline/market_sanity.py`, `backend/api/` y `configs/leagues/` evidenció 4 hechos concretos:
+1. **`fetch_event_alternate_odds` sin uso en vivo:** `TheOddsApiClient.fetch_event_alternate_odds(...)` existe en `backend/odds/client.py`, pero `backend/api/routes.py` solo consulta mercados principales (`spreads,totals`). En `MOCK_MODE=true`, `tests/fixtures/web/*/alternate_odds.json` solo cubre el evento `*-web-1`.
+2. **Coste en créditos de The Odds API v4 (`DAILY_ODDS_API_LIMIT=15` / `500` créditos mes):** `/v4/sports/{sport}/events/{eventId}/odds` factura `(# mercados devueltos) × (# regiones)` créditos por evento no cacheado (`~4` con `"eu,us"`, `~2` con `"eu"` o `"us"`), mientras `api_usage_log` cuenta `1` fila por llamada HTTP. Recorrer jornadas completas sin caché ni tope agotaría rápidamente la cuota gratuita.
+3. **De-vig asimétrico sin techo de *overround*:** verificado con `backend.core_math.devig` que `DevigMethod.POWER` es superior a `PROPORTIONAL` en cuotas asimétricas con margen razonable (`1.45/2.85`, `vig 4.05 %`, `+1.00 pp`; `1.38/3.20`, `vig 3.71 %`, `+1.12 pp`). Sin embargo, `backend/odds/normalizer.py` carece de cota superior de *overround*: en casas *soft* abusivas (`13.29 %–14.66 %` de margen), `POWER` eleva `p_fav` `+3.44` a `+4.31 pp` y contamina el blending bayesiano de Spec 14 (`65–75 %` de peso al mercado).
+4. **Realidad matemática de `EV >= min_ev_pct`:** con blending de Spec 14 (`w_spread = 0.25`, `w_total = 0.35`), una cuota *sharp* única `1.45` con `+10 pp` de desacuerdo crudo produce `p_blended = 0.6978` y `EV = +1.18 % < 2.0 %` (no califica). Las señales legítimas surgen principalmente por *line shopping* (`1.50` vs. *sharp* `0.6728` + `+5 pp` → `p_blended = 0.6853`, `EV = +2.79 %`, `0.25x Kelly = 1.40 %`) o ventaja calibrada fuerte.
+
+#### Decisión
+1. **Aislamiento total sin reabrir Specs `01–06` (`Q1`):** implementar toda la lógica en `backend/pipeline/high_prob_alternates.py` (+ contratos `STRICT` en `backend/pipeline/contracts.py` y re-exports en `__init__.py`) y registrar únicamente 2 endpoints aditivos en `backend/web/app.py` (`GET /api/v1/leagues/{league_id}/high-prob/budget` y `POST /api/v1/leagues/{league_id}/analyze/high-prob`), manteniendo `len(py_files) == 3`, `len(fe_files) == 10`, cero cambios en Specs `01–06`, `configs/leagues/*.yaml`, `.env.example`, `pyproject.toml` ni esquema SQLite (`HighProbFilterAudit` embebido en `raw_odds_json["high_prob_filter"]` junto a `"sanity_guard"`).
+2. **Doble puerta matemática unificada por liga (`Q2`):** en `HighProbPolicy`, exigir simultáneamente `p_blended = 1.0 / fair_odds(probs_eff) >= 0.67` y `ev_pct_effective >= league_config.min_ev_pct` (`NBA: 2.0 %`, `Euroliga: 2.5 %`, `NCAAB: 3.0 %`), habilitando NCAAB sin editar `configs/leagues/ncaab.yaml` y dejando intacto el Modo Estándar (`0.70/2.5 %`, `0.72/3.0 %`, `null/null`).
+3. **Filtro de *vig* y consenso limpio (`Q3`):** conservar `DevigMethod.POWER`, descartar cuotas alternativas con `overround > 1.08 + OVERROUND_TOL` (`> 8.0 %` margen) y reconstruir `MarketConsensus` exclusivamente con cuotas filtradas, exigiendo `>= 2` casas *soft* limpias cuando falte casa *sharp* (`pinnacle`, `circa`, `bookmaker`).
+4. **Protección estricta de cuota (`Q4`):** fijar `alternate_regions = "eu"` por defecto (configurable a `"us"` o `"eu,us"`) para gastar `~2` créditos/evento manteniendo Pinnacle como referencia *sharp*, `max_events = 2` por defecto (tope duro `3`), `daily_quota_reserve = 2` llamadas protegidas por día UTC y `alternate_cache_ttl_seconds = 1800` (`30 min`), con inspección previa de caché SQLite para servir hits con `0` llamadas HTTP y `0` créditos.
+5. **Combinación con líneas principales y persistencia selectiva (`Q5`):** evaluar también líneas principales que cumplan `>= 67 %` y `EV >= min_ev_pct`, deduplicar por `(market, selection)`, bloquear lados duplicados entre Modo Estándar y Alta Probabilidad el mismo día UTC (`max_game_exposure_fraction` combinado `<= 2.0 %` / `1.5 %`), aplicar el riel `EV > 15.0 %` y Gemini (fail-safe `BLOCK -> DESCARTAR`), y persistir en `paper_trading_signals` únicamente las líneas calificadas (reportando los descartes en `quota_summary`).
+6. **UX transparente y fixtures `MOCK_MODE=true` (`Q6`):** añadir selector **Estándar** vs **Alta Probabilidad (`>= 67 %`)** en Paso 2 de `Modo Simple`, aviso previo de cuota (`/high-prob/budget`), tarjetas con `Prob. estimada`, `Cuota`, `EV%`, auditoría de `vig` en `<details>` y embudo transparente ante `0` resultados; ampliar `tests/fixtures/web/*/alternate_odds.json` para `web-1..3`, preservando CSP `'self'`, responsive y `10` archivos en `frontend/`.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Modificar `backend/odds/normalizer.py` para fijar techo de *overround* | Aplica el filtro de forma global | Reabre Spec 04 cerrada y puede afectar fixtures/tests históricos de mercados principales | Filtrar en `backend/pipeline/high_prob_alternates.py` sobre `consensus.quotes` logra aislamiento total (`Q1`, `Q3`) |
+| Usar `"eu,us"` por defecto en alternativas | Mayor número de casas retail | Duplica el coste en créditos (`~4` vs `~2` por evento) sobre un plan de `500` créditos/mes | `"eu"` conserva Pinnacle (*sharp*) a la mitad de coste; `"us"` y `"eu,us"` quedan configurables (`Q4`) |
+| Consultar alternativas automáticamente en Modo Estándar | Un solo clic sin cambiar de modo | Agota `DAILY_ODDS_API_LIMIT=15` y créditos mensuales incluso cuando no se desean alternativas | Consulta estrictamente bajo demanda con aviso previo `/high-prob/budget` (`Q4`, `Q6`) |
+| Relajar `min_ev_pct` o prometer rentabilidad por `>= 67 %` | Más señales visibles | Viola Constitución §0 y §2; produce *EV* negativo a largo plazo | Doble puerta estricta (`>= 67 %` Y `EV >= min_ev_pct`) con transparencia ante `0` resultados (`Q2`) |
+| Persistir cada peldaño descartado de la escalera alternativa en SQLite | Registro exhaustivo en BD | Inunda `paper_trading_signals` con decenas de filas `DESCARTAR` por partido | Persistir solo calificadas y exponer el embudo en `quota_summary` (`Q5`) |
+
+#### Consecuencias
+- **Positivas:** acceso seguro, económico (`~2` créditos/evento no cacheado) y matemáticamente honesto a líneas alternativas de alta probabilidad en las 3 ligas, blindaje contra margen abusivo (`> 8.0 %`), protección del presupuesto diario/mensual de The Odds API y cero regresiones sobre Specs `01–14`.
+- **Negativas / costes:** en jornadas con mercados muy eficientes es habitual obtener `0` señales calificadas; la región `"eu"` por defecto reduce la cobertura de casas estadounidenses para *line shopping* salvo que el usuario elija `"us"` o `"eu,us"` de forma explícita.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E14` y `T01–T07` de `specs/15-high-probability-alternate-lines.md`, los 13 checks del DoD (`node --test` `>= 80 %` L/R/F, `pytest` completo con los 10 umbrales de cobertura por ramas y `mypy --strict` sobre los 10 paquetes) e higiene estática (`len(py_files) == 3`, `len(fe_files) == 10`, CSP `'self'`, cero secretos).

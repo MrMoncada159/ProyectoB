@@ -19,11 +19,16 @@ from backend.api.dependencies import require_league_config
 from backend.core_math import STRICT
 from backend.leagues import LeagueId
 from backend.pipeline import (
+    AnalyzeHighProbRequest,
+    HighProbAnalysisResponse,
+    HighProbBudgetResponse,
     InjuryAwareSignalOrchestrator,
     LeagueInjuriesSnapshot,
     LeagueLineMovementsResponse,
     RefreshScheduleRequest,
+    analyze_high_prob_alternates,
     compute_league_line_movements,
+    get_high_prob_budget,
     parse_schedule_date_param,
     refresh_league_schedule,
 )
@@ -289,6 +294,70 @@ def create_web_app(
             db_path=active_container.paper_repo.db_path,
             league_id=cfg.league_id,
             as_of_utc=cutoff,
+        )
+
+    @app.get(
+        "/api/v1/leagues/{league_id}/high-prob/budget",
+        response_model=HighProbBudgetResponse,
+    )
+    def get_high_prob_budget_endpoint(
+        league_id: str,
+        as_of_utc: Annotated[str | None, Query()] = None,
+        game_id: Annotated[str | None, Query()] = None,
+        regions: Annotated[str | None, Query()] = None,
+    ) -> HighProbBudgetResponse:
+        """Return strictly read-only pre-flight quota check for Spec 15 (zero network)."""
+        cfg = require_league_config(active_container, league_id)
+        cutoff = _resolve_optional_as_of_utc(active_container, as_of_utc)
+        games = (
+            active_container.games_provider(cfg.league_id, cutoff)
+            if game_id is not None and game_id.strip()
+            else ()
+        )
+        return get_high_prob_budget(
+            cache_store=active_container.cache_store,
+            env_settings=active_container.env_settings,
+            league_config=cfg,
+            as_of_utc=cutoff,
+            games=games,
+            game_id=game_id,
+            regions=regions,
+            redactor=active_container.redactor,
+        )
+
+    @app.post(
+        "/api/v1/leagues/{league_id}/analyze/high-prob",
+        response_model=HighProbAnalysisResponse,
+    )
+    def analyze_high_prob_endpoint(
+        league_id: str,
+        body: AnalyzeHighProbRequest,
+    ) -> HighProbAnalysisResponse:
+        """Run on-demand High-Probability (>= 67%) alternate line analysis."""
+        cfg = require_league_config(active_container, league_id)
+        cutoff = validate_as_of_utc(body.as_of_utc)
+        games = active_container.games_provider(cfg.league_id, cutoff)
+        model = active_container.model_provider(cfg.league_id, cutoff)
+        injuries_fn = (
+            active_container.orchestrator.get_league_injuries
+            if isinstance(active_container.orchestrator, InjuryAwareSignalOrchestrator)
+            else None
+        )
+        return analyze_high_prob_alternates(
+            league_config=cfg,
+            games=games,
+            odds_client=active_container.odds_client,
+            cache_store=active_container.cache_store,
+            env_settings=active_container.env_settings,
+            stats_repo=active_container.stats_repo,
+            paper_repo=active_container.paper_repo,
+            gemini_client=active_container.gemini_client,
+            fitted_model=model,
+            as_of_utc=cutoff,
+            request=body,
+            injuries_snapshot_fn=injuries_fn,
+            redactor=active_container.redactor,
+            clock_fn=active_container.clock_fn,
         )
 
     @app.middleware("http")

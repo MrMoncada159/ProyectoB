@@ -6,6 +6,9 @@
 
 import {
   parsePracticeBankroll,
+  sanitizeAlternateRegions,
+  sanitizeAnalysisMode,
+  sanitizeHighProbMaxEvents,
   sanitizePracticeCurrency,
   sanitizeViewMode,
 } from "./guards.mjs";
@@ -31,6 +34,11 @@ export function createInitialState() {
     scheduleDateFilter: "",
     scheduleRefreshing: false,
     scheduleFeedback: null,
+    analysisMode: "standard",
+    highProbRegions: "eu",
+    highProbMaxEvents: 2,
+    highProbBudget: null,
+    highProbSummary: null,
     injuriesReport: null,
     injuriesByTeamId: Object.freeze({}),
     lineMovementsBySignalId: Object.freeze({}),
@@ -285,6 +293,30 @@ export function reduceState(state, action) {
           payload && typeof payload === "object" ? Object.freeze({ ...payload }) : null,
       });
 
+    case "SET_ANALYSIS_MODE":
+      return Object.freeze({
+        ...state,
+        analysisMode: sanitizeAnalysisMode(payload),
+      });
+
+    case "SET_HIGH_PROB_REGIONS":
+      return Object.freeze({
+        ...state,
+        highProbRegions: sanitizeAlternateRegions(payload),
+      });
+
+    case "SET_HIGH_PROB_MAX_EVENTS":
+      return Object.freeze({
+        ...state,
+        highProbMaxEvents: sanitizeHighProbMaxEvents(payload),
+      });
+
+    case "SET_HIGH_PROB_BUDGET":
+      return Object.freeze({
+        ...state,
+        highProbBudget: payload && typeof payload === "object" ? Object.freeze({ ...payload }) : null,
+      });
+
     case "SET_INJURIES": {
       const report = payload && typeof payload === "object" ? payload : null;
       return Object.freeze({
@@ -338,6 +370,8 @@ export function reduceState(state, action) {
         scheduleDateFilter: "",
         scheduleRefreshing: false,
         scheduleFeedback: null,
+        highProbBudget: null,
+        highProbSummary: null,
         injuriesReport: null,
         injuriesByTeamId: Object.freeze({}),
         lineMovementsBySignalId: Object.freeze({}),
@@ -361,9 +395,14 @@ export function reduceState(state, action) {
         analysis && Array.isArray(analysis.warnings)
           ? freezeArray(analysis.warnings)
           : state.leagueWarnings;
+      const hpSummary =
+        analysis && analysis.quota_summary && typeof analysis.quota_summary === "object"
+          ? Object.freeze({ ...analysis.quota_summary })
+          : null;
       return Object.freeze({
         ...state,
         lastAnalysis: analysis,
+        highProbSummary: hpSummary,
         leagueWarnings: warnings,
       });
     }

@@ -439,6 +439,32 @@ function summarizeTeamFeatures(teamSnap) {
   };
 }
 
+function parseHighProbFilter(rawOddsValue) {
+  if (!rawOddsValue || typeof rawOddsValue !== "object") {
+    return null;
+  }
+  const hp = rawOddsValue.high_prob_filter;
+  if (!hp || typeof hp !== "object") {
+    return null;
+  }
+  return {
+    mode: typeof hp.mode === "string" ? hp.mode : null,
+    minBlendedProb: isFiniteNum(hp.min_blended_prob) ? hp.min_blended_prob : null,
+    minEvPctApplied: isFiniteNum(hp.min_ev_pct_applied) ? hp.min_ev_pct_applied : null,
+    maxAltOverround: isFiniteNum(hp.max_alt_overround) ? hp.max_alt_overround : null,
+    referenceOverround: isFiniteNum(hp.reference_overround) ? hp.reference_overround : null,
+    referenceMarginPct: isFiniteNum(hp.reference_margin_pct) ? hp.reference_margin_pct : null,
+    keptBooksCount:
+      isFiniteNum(hp.kept_books_count) && hp.kept_books_count >= 0
+        ? Math.trunc(hp.kept_books_count)
+        : 0,
+    discardedHighVigBooksCount:
+      isFiniteNum(hp.discarded_high_vig_books_count) && hp.discarded_high_vig_books_count >= 0
+        ? Math.trunc(hp.discarded_high_vig_books_count)
+        : 0,
+  };
+}
+
 /**
  * Defensively extract features_json, raw_odds_json, and gemini_json without throwing.
  */
@@ -448,6 +474,8 @@ export function extractTechnicalDetails(signal) {
     return {
       featuresSummary: null,
       geminiSummary: null,
+      sanityGuard: null,
+      highProbFilter: null,
       hasProjectionParams: false,
       warnings: ["Snapshot no disponible"],
     };
@@ -473,6 +501,7 @@ export function extractTechnicalDetails(signal) {
     warnings.push("raw_odds_json no es JSON valido");
   }
   const sanityGuard = rawOddsRes.ok ? parseSanityGuard(rawOddsRes.value) : null;
+  const highProbFilter = rawOddsRes.ok ? parseHighProbFilter(rawOddsRes.value) : null;
 
   const geminiRes = parseJsonSafe(signal.gemini_json);
   if (geminiRes.corrupt) {
@@ -504,6 +533,7 @@ export function extractTechnicalDetails(signal) {
     featuresSummary,
     geminiSummary,
     sanityGuard,
+    highProbFilter,
     hasProjectionParams: false,
     warnings,
   };
@@ -850,6 +880,28 @@ function renderSingleSimpleCard(signal, options) {
     ? `<dt>Movimiento de linea (cierre)<span class="help-line">Cambio entre la linea tomada y el cierre antes del inicio.</span></dt><dd><span class="lm-badge ${escapeHtml(movementSummary.badgeClass)}">${escapeHtml(movementSummary.text)}</span>${movementSummary.clvText ? ` · ${escapeHtml(movementSummary.clvText)}` : ""}</dd>`
     : "";
 
+  const hp = details.highProbFilter;
+  const highProbBadge = hp
+    ? ` <span class="badge badge-high-prob">Alta Probabilidad (&gt;= ${escapeHtml(formatPercent(hp.minBlendedProb ?? 0.67, 0))})</span>`
+    : "";
+  const highProbMetricsHtml = hp
+    ? [
+        `<div class="high-prob-metrics">`,
+        `<div class="hp-metric"><span class="hp-label">Prob. estimada</span><strong>${escapeHtml(formatPercent(signal.model_prob, 1))}</strong></div>`,
+        `<div class="hp-metric"><span class="hp-label">Cuota</span><strong>${escapeHtml(formatOdds(signal.decimal_odds))}</strong></div>`,
+        `<div class="hp-metric"><span class="hp-label">EV%</span><strong>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</strong></div>`,
+        `</div>`,
+      ].join("")
+    : "";
+  const highProbFilterRowsHtml = hp
+    ? [
+        `<dt>Filtro Alta Probabilidad<span class="help-line">Doble puerta: probabilidad calibrada y EV minimo exigido.</span></dt>`,
+        `<dd>Prob. &gt;= ${escapeHtml(formatPercent(hp.minBlendedProb, 0))} · EV &gt;= ${escapeHtml(formatRawPercent(hp.minEvPctApplied, 1))} · Modo <code>${escapeHtml(hp.mode ?? "high_prob_alternates")}</code></dd>`,
+        `<dt>Calidad de margen (vig)<span class="help-line">Descarta casas con margen abusivo antes de combinar probabilidades.</span></dt>`,
+        `<dd>Vig ref. ${escapeHtml(formatRawPercent(hp.referenceMarginPct, 2))} (overround ${escapeHtml(formatNumber(hp.referenceOverround, 4))} / tope ${escapeHtml(formatNumber(hp.maxAltOverround, 2))}) · Casas validas ${escapeHtml(String(hp.keptBooksCount))} · descartadas por vig ${escapeHtml(String(hp.discardedHighVigBooksCount))}</dd>`,
+      ].join("")
+    : "";
+
   const sg = details.sanityGuard;
   const sanityGuardRowsHtml = sg
     ? [
@@ -876,13 +928,14 @@ function renderSingleSimpleCard(signal, options) {
   return [
     `<article class="simple-card ${cardTone}">`,
     `<div class="simple-card-head">`,
-    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${altBadge}${simBadge}</div>${injuryBadgeHtml}</div>`,
+    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${highProbBadge}${altBadge}${simBadge}</div>${injuryBadgeHtml}</div>`,
     `<div class="simple-verdict">${renderCompactVerdictBadge(signal.verdict)}<div class="simple-verdict-sub">${escapeHtml(subtitle)}</div></div>`,
     `</div>`,
     `<div class="simple-bet-box">`,
     `<div class="simple-bet-title">${escapeHtml(bet.title)}</div>`,
     `<p class="simple-bet-expl">${escapeHtml(bet.explanation)}</p>`,
     `</div>`,
+    highProbMetricsHtml,
     `<div class="simple-stake-row">`,
     `<div><span class="simple-stake-label">Riesgo sugerido:</span> <strong>${escapeHtml(stake.label)}</strong>${stake.note ? `<div class="muted">${escapeHtml(stake.note)}</div>` : ""}</div>`,
     `<div class="simple-odds-chip">Cuota ${escapeHtml(formatOdds(signal.decimal_odds))} · ${escapeHtml(signal.bookmaker_key)}</div>`,
@@ -897,6 +950,7 @@ function renderSingleSimpleCard(signal, options) {
     `<dt>EV%<span class="help-line">Ventaja esperada promedio por cada 100 unidades jugadas.</span></dt><dd>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</dd>`,
     `<dt>Kelly rec. vs efectivo<span class="help-line">Porcentaje calculado (0.25x) frente al aplicado tras frenos.</span></dt><dd>${escapeHtml(formatRawPercent(signal.recommended_stake_pct, 2))} vs ${escapeHtml(formatRawPercent(signal.stake_pct, 2))}</dd>`,
     `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(signal.bookmaker_key)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
+    highProbFilterRowsHtml,
     sanityGuardRowsHtml,
     movementRowHtml,
     `</dl>`,
@@ -993,6 +1047,58 @@ export function formatLineMovementSummary(movement, market = undefined) {
   });
 }
 
+function renderHighProbFunnel(summary) {
+  if (!summary || typeof summary !== "object") {
+    return "";
+  }
+  const parts = [
+    `Evaluadas: ${summary.candidates_evaluated ?? 0}`,
+    `Descartadas por vig: ${summary.discarded_high_vig ?? 0}`,
+    `Sin sharp/consenso: ${summary.discarded_no_sharp_consensus ?? 0}`,
+    `Prob. insuficiente: ${summary.discarded_low_prob ?? 0}`,
+    `EV insuficiente: ${summary.discarded_low_ev ?? 0}`,
+    `Calificadas: ${summary.qualifying_persisted ?? 0}`,
+  ];
+  const callsLine = `Eventos en cache: ${summary.events_served_from_cache ?? 0} · En vivo: ${summary.events_fetched_live ?? 0} · Creditos est.: ${summary.estimated_credits_used ?? 0} · Region: ${summary.alternate_regions ?? "eu"}`;
+  return [
+    `<div class="funnel-box" role="status">`,
+    `<strong>Embudo Alta Probabilidad (&gt;= 67%):</strong> ${escapeHtml(parts.join(" · "))}`,
+    `<div class="muted">${escapeHtml(callsLine)}</div>`,
+    `</div>`,
+  ].join("");
+}
+
+/**
+ * Render pre-flight Odds API quota notice before invoking High-Probability mode (Spec 15 §8).
+ */
+export function renderHighProbQuotaNotice(budget, maxEvents = 2) {
+  if (!budget || typeof budget !== "object") {
+    return `<div class="note-box">Consultando presupuesto diario de The Odds API antes de buscar lineas alternativas...</div>`;
+  }
+  const safeMax = Number(maxEvents) === 1 || Number(maxEvents) === 3 ? Number(maxEvents) : 2;
+  const cachedNote =
+    budget.mock_mode === true
+      ? "MOCK_MODE activo: 0 llamadas externas / 0 creditos (fixtures locales)."
+      : budget.target_cached === true
+        ? "Partido seleccionado ya en cache fresca (0 llamadas / 0 creditos)."
+        : `Coste estimado si consulta en vivo: ~${budget.estimated_credits_per_uncached_event ?? 2} creditos/evento (regiones: ${budget.alternate_regions ?? "eu"}, tope jornada: ${safeMax} evento(s)).`;
+  const blockedClass = budget.can_fetch_live === false ? "banner banner-error" : "note-box";
+  const warns = Array.isArray(budget.warnings)
+    ? budget.warnings.filter((w) => typeof w === "string" && w.trim())
+    : [];
+  const warnHtml = warns.length
+    ? `<ul>${warns.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+    : "";
+  return [
+    `<div class="${blockedClass}">`,
+    `<strong>Aviso de cuota Odds API:</strong> ${escapeHtml(budget.odds_api_used ?? 0)} / ${escapeHtml(budget.odds_api_limit ?? 0)} usadas hoy UTC · restantes: <strong>${escapeHtml(budget.odds_api_remaining ?? 0)}</strong> (reserva protegida: ${escapeHtml(budget.daily_quota_reserve ?? 2)}).`,
+    `<div>${escapeHtml(cachedNote)}</div>`,
+    `<div class="muted">Solo se muestran jugadas con prob. calibrada &gt;= ${escapeHtml(formatPercent(budget.min_blended_prob ?? 0.67, 0))} y EV &gt;= ${escapeHtml(formatRawPercent(budget.min_ev_pct_applied ?? 2.0, 1))} (vig &lt;= ${escapeHtml(formatNumber(budget.max_alt_overround ?? 1.08, 2))}). Es frecuente obtener 0 resultados en mercados ajustados.</div>`,
+    warnHtml,
+    `</div>`,
+  ].join("");
+}
+
 /**
  * Render beginner-friendly Modo Simple cards with APROBAR/REVISION_MANUAL first
  * and DESCARTAR grouped inside a collapsed native <details> element (Spec 09 §5.2, Q5).
@@ -1006,9 +1112,14 @@ export function renderSimpleSignalCards(analysis, options = {}) {
   const warnHtml = warnings.length
     ? `<div class="banner banner-warn"><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
     : "";
+  const funnelHtml = renderHighProbFunnel(analysis.quota_summary);
 
   if (signals.length === 0) {
-    return `${warnHtml}<div class="empty-state"><p>No se encontraron lineas evaluables para este analisis. Revisa si hay partidos programados y cuotas disponibles.</p></div>`;
+    const emptyMsg =
+      analysis.mode === "high_prob_alternates"
+        ? "Ninguna linea cumplio simultaneamente prob. calibrada >= 67% y EV >= minimo exigido. Es normal en mercados eficientes."
+        : "No se encontraron lineas evaluables para este analisis. Revisa si hay partidos programados y cuotas disponibles.";
+    return `${funnelHtml}${warnHtml}<div class="empty-state"><p>${escapeHtml(emptyMsg)}</p></div>`;
   }
 
   const approved = [];
@@ -1040,7 +1151,7 @@ export function renderSimpleSignalCards(analysis, options = {}) {
     ? `<details class="discarded-group"><summary>Ver partidos descartados (${discarded.length})</summary><div class="simple-cards-grid">${discardedCards}</div></details>`
     : "";
 
-  return `${summary}${warnHtml}${primarySection}${discardedSection}`;
+  return `${summary}${funnelHtml}${warnHtml}${primarySection}${discardedSection}`;
 }
 
 /**

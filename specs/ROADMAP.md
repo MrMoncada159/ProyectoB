@@ -33,6 +33,7 @@
 | 12b | `12b-schedule-calendar-ui.md` | [x] Completada | 01–12 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 13 | `13-ncaab-espn-live.md` | [x] Completada | 01–12b | ≥ 90 % (`backend/pipeline/`) |
 | 14 | `14-market-sanity-and-per-game-cap.md` | [x] Completada | 01–13 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
+| 15 | `15-high-probability-alternate-lines.md` | [x] Completada | 01–14 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 
 ---
 
@@ -239,6 +240,17 @@
   - Una señal con `ev_pct > max_sane_ev_pct` recibe `verdict == APROBAR` o `stake_pct > 0.0`, o un `BLOCK` de Gemini es degradado a `REVISION_MANUAL`.
   - Falla algún invariante matemático de blending Spec 01 (`sum(5 estados) == 1.0`, `1/fair_odds == q_eff`, complementariedad `q_eff(A)+q_eff(B) == 1.0` en `.5`/`.0`/`.25`/`.75`, o `w == 1.0` no es identidad exacta).
   - Fuga temporal en `evaluate-blend` o `ablate-model`, red abierta en tests/`MOCK_MODE=true`, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 15 — Modo Alta Probabilidad (`>= 67 %`) con Líneas Alternativas (`specs/15-high-probability-alternate-lines.md`)
+- **Estado:** [x] Completada (2026-12-29 — Node v26 `33/33` [`99.26 %` líneas / `85.94 %` ramas / `99.26 %` funcs], `pytest` `229 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %`, `odds 98 %`, `gemini 99 %`, `services 95 %`, `api 95 %`, `web 92 %` [`app.py 99 %`, `runtime.py 88 %`], `pipeline 94 %` [`high_prob_alternates.py 97 %`, `contracts.py 96 %`], `mypy --strict` `0` issues en `82` archivos; pendiente commit y reinicio `uvicorn`)
+- **Objetivo exacto:** añadir Modo Alta Probabilidad (`>= 67 %`) bajo demanda sin tocar Specs `01–06`, `configs/leagues/*.yaml` ni esquema SQLite: nuevo módulo `backend/pipeline/high_prob_alternates.py` (`DevigMethod.POWER`, techo `max_alt_overround = 1.08`, consenso limpio `>= 2` casas *soft* sin *sharp*, doble puerta `p_blended >= 0.67` Y `ev_pct >= league_config.min_ev_pct`, deduplicación por `(market, selection)`, bloqueo anti-duplicado y tope combinado entre modos, riel `EV > 15.0 %`, Gemini/ESPN, `raw_odds_json["high_prob_filter"]`, caché `1800 s`, `alternate_regions = "eu"` default configurable, `max_events = 2` default / `3` tope duro, `daily_quota_reserve = 2`, persistencia selectiva + embudo en `quota_summary`), 2 endpoints aditivos en `backend/web/app.py` (`GET /high-prob/budget` y `POST /analyze/high-prob`, `len(py_files) == 3`), UI responsive en `frontend/` (`10` archivos, CSP `'self'`) y fixtures `tests/fixtures/web/*/alternate_odds.json` para `web-1..3`.
+- **Dependencias:** 01–14.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/pipeline/`, ≥ 85 % en `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 15):**
+  - Cualquier modificación en Specs cerradas `01–06`, `configs/leagues/*.yaml`, `.env.example`, `pyproject.toml`, esquema SQLite, `len(py_files) != 3` en `backend/web/` o `len(fe_files) != 10` en `frontend/`.
+  - Cualquier llamada a `fetch_event_alternate_odds` desde el Modo Estándar, más de `min(max_events, 3)` llamadas live en una solicitud o consumo por debajo de `daily_quota_reserve`.
+  - Persistencia de una señal en modo Alta Probabilidad con `model_prob < 0.67`, `ev_pct < min_ev_pct_applied` o `reference_overround > 1.08 + OVERROUND_TOL`, o `APROBAR` con `ev_pct > 15.0 %`.
+  - Red abierta en tests/`MOCK_MODE=true`, fallback silencioso a fixtures con `MOCK_MODE=false`, fuga de secretos, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 
