@@ -762,28 +762,158 @@ function renderTeamStatsRow(label, stats) {
   ].join("");
 }
 
-function renderSingleSimpleCard(signal, options) {
-  const safe = sanitizeSafeVerdict(signal.verdict);
-  const gamesById =
-    options && options.gamesById && typeof options.gamesById === "object"
-      ? options.gamesById
-      : {};
-  const gameInfo = Object.hasOwn(gamesById, signal.game_id)
-    ? gamesById[signal.game_id]
-    : null;
-  const homeTeam = gameInfo && typeof gameInfo.home_team_name === "string"
-    ? gameInfo.home_team_name
-    : "";
-  const awayTeam = gameInfo && typeof gameInfo.away_team_name === "string"
-    ? gameInfo.away_team_name
-    : "";
-  const matchupHeader =
-    homeTeam && awayTeam
-      ? `${escapeHtml(homeTeam)} vs ${escapeHtml(awayTeam)}`
-      : `Partido ${escapeHtml(signal.game_id)}`;
-  const tipoffMeta =
-    signal.tipoff_utc ? formatUtcTimestamp(signal.tipoff_utc) : "—";
+const VERDICT_RANK = Object.freeze({
+  APROBAR: 0,
+  REVISION_MANUAL: 1,
+  DESCARTAR: 2,
+});
 
+function finiteOrNegInf(value) {
+  return isFiniteNum(value) ? value : -Infinity;
+}
+
+function compareSignalsByPriority(a, b) {
+  const rankA = VERDICT_RANK[sanitizeSafeVerdict(a?.verdict).verdict];
+  const rankB = VERDICT_RANK[sanitizeSafeVerdict(b?.verdict).verdict];
+  if (rankA !== rankB) {
+    return rankA - rankB;
+  }
+  const evDiff = finiteOrNegInf(b?.ev_pct) - finiteOrNegInf(a?.ev_pct);
+  if (evDiff !== 0) {
+    return evDiff;
+  }
+  const probDiff = finiteOrNegInf(b?.model_prob) - finiteOrNegInf(a?.model_prob);
+  if (probDiff !== 0) {
+    return probDiff;
+  }
+  const idA = isFiniteNum(a?.signal_id) ? a.signal_id : Number.MAX_SAFE_INTEGER;
+  const idB = isFiniteNum(b?.signal_id) ? b.signal_id : Number.MAX_SAFE_INTEGER;
+  if (idA !== idB) {
+    return idA - idB;
+  }
+  return String(a?.selection ?? "").localeCompare(String(b?.selection ?? ""));
+}
+
+/**
+ * Group signals by game_id and sort picks deterministically:
+ * APROBAR > REVISION_MANUAL > DESCARTAR, then EV% desc, then model_prob desc.
+ */
+export function groupSignalsByGame(signals) {
+  if (!Array.isArray(signals) || signals.length === 0) {
+    return [];
+  }
+  const buckets = new Map();
+  for (const sig of signals) {
+    if (!sig || typeof sig !== "object") {
+      continue;
+    }
+    const rawGameId =
+      typeof sig.game_id === "string" && sig.game_id.trim()
+        ? sig.game_id.trim()
+        : "unknown";
+    if (!buckets.has(rawGameId)) {
+      buckets.set(rawGameId, []);
+    }
+    buckets.get(rawGameId).push(sig);
+  }
+  const groups = [];
+  for (const [gameId, items] of buckets.entries()) {
+    const picks = [...items].sort(compareSignalsByPriority);
+    const counts = { APROBAR: 0, REVISION_MANUAL: 0, DESCARTAR: 0 };
+    let tipoffUtc = "";
+    for (const pick of picks) {
+      const safe = sanitizeSafeVerdict(pick.verdict);
+      counts[safe.verdict] += 1;
+      if (!tipoffUtc && typeof pick.tipoff_utc === "string" && pick.tipoff_utc) {
+        tipoffUtc = pick.tipoff_utc;
+      }
+    }
+    const lead = picks[0];
+    groups.push({
+      gameId,
+      tipoffUtc,
+      picks,
+      counts,
+      bestVerdictRank: VERDICT_RANK[sanitizeSafeVerdict(lead?.verdict).verdict],
+      bestEvPct: finiteOrNegInf(lead?.ev_pct),
+      bestModelProb: finiteOrNegInf(lead?.model_prob),
+    });
+  }
+  groups.sort((a, b) => {
+    if (a.bestVerdictRank !== b.bestVerdictRank) {
+      return a.bestVerdictRank - b.bestVerdictRank;
+    }
+    if (a.bestEvPct !== b.bestEvPct) {
+      return b.bestEvPct - a.bestEvPct;
+    }
+    if (a.bestModelProb !== b.bestModelProb) {
+      return b.bestModelProb - a.bestModelProb;
+    }
+    if (a.tipoffUtc !== b.tipoffUtc) {
+      return a.tipoffUtc.localeCompare(b.tipoffUtc);
+    }
+    return a.gameId.localeCompare(b.gameId);
+  });
+  return groups;
+}
+
+/**
+ * Pure loading status bar with spinner, live Spanish message, and indeterminate progress bar.
+ */
+export function renderLoadingProgressBanner(loadingAction, loadingMessage = "") {
+  const action = typeof loadingAction === "string" ? loadingAction.trim() : "";
+  if (!action) {
+    return "";
+  }
+  const text =
+    typeof loadingMessage === "string" && loadingMessage.trim()
+      ? loadingMessage.trim()
+      : "Procesando solicitud...";
+  return [
+    `<div class="loading-status-bar" role="status" aria-live="polite" aria-busy="true">`,
+    `<div class="loading-status-head"><span class="spinner spinner-sm" aria-hidden="true"></span><span>${escapeHtml(text)}</span></div>`,
+    `<div class="progress-track" aria-hidden="true"><div class="progress-indeterminate"></div></div>`,
+    `</div>`,
+  ].join("");
+}
+
+/**
+ * Pure shimmer skeleton cards matching the grouped game-card geometry while fetching results.
+ */
+export function renderAnalysisSkeletons(count = 2) {
+  const numeric = isFiniteNum(count) ? Math.trunc(count) : 2;
+  const clamped = Math.min(4, Math.max(1, numeric));
+  const cards = [];
+  for (let i = 0; i < clamped; i += 1) {
+    cards.push(
+      [
+        `<div class="skeleton-card" aria-hidden="true">`,
+        `<div class="skeleton-header">`,
+        `<div class="skeleton-title-wrap">`,
+        `<div class="skeleton-line skeleton-line-lg"></div>`,
+        `<div class="skeleton-line skeleton-line-sm"></div>`,
+        `</div>`,
+        `<div class="skeleton-pill"></div>`,
+        `</div>`,
+        `<div class="skeleton-subcard">`,
+        `<div class="skeleton-line skeleton-line-md"></div>`,
+        `<div class="skeleton-kpi-row">`,
+        `<div class="skeleton-block"></div>`,
+        `<div class="skeleton-block"></div>`,
+        `<div class="skeleton-block"></div>`,
+        `</div>`,
+        `<div class="skeleton-line skeleton-line-sm"></div>`,
+        `</div>`,
+        `</div>`,
+      ].join("")
+    );
+  }
+  return `<div class="skeleton-list" role="status" aria-busy="true"><span class="sr-only">Cargando resultados del analisis...</span>${cards.join("")}</div>`;
+}
+
+function renderPickSubCard(signal, sharedContext, options) {
+  const { homeTeam, awayTeam } = sharedContext;
+  const safe = sanitizeSafeVerdict(signal.verdict);
   const bet = translateBetHuman({
     market: signal.market,
     selection: signal.selection,
@@ -812,10 +942,14 @@ function renderSingleSimpleCard(signal, options) {
   const altBadge = bet.isAlternate
     ? ` <span class="badge badge-discard">Linea alternativa</span>`
     : "";
-  const simBadge =
-    options?.readinessStatus === "LISTA_PARA_OPERAR"
-      ? ""
-      : ` <span class="badge badge-review">Simulado / EN_PRUEBAS</span>`;
+
+  const evToneClass = !isFiniteNum(signal.ev_pct)
+    ? "metric-neutral"
+    : signal.ev_pct > 0
+      ? "metric-pos"
+      : signal.ev_pct < 0
+        ? "metric-neg"
+        : "metric-neutral";
 
   const breakersList =
     Array.isArray(signal.breakers) && signal.breakers.length > 0
@@ -845,29 +979,6 @@ function renderSingleSimpleCard(signal, options) {
       ].join("")
     : `<p class="muted">Sin auditoria cualitativa registrada.</p>`;
 
-  const homeTeamId =
-    gameInfo && typeof gameInfo.home_team_id === "string" ? gameInfo.home_team_id : "";
-  const awayTeamId =
-    gameInfo && typeof gameInfo.away_team_id === "string" ? gameInfo.away_team_id : "";
-  const injurySummary = summarizeMatchupInjuries({
-    homeTeamId,
-    awayTeamId,
-    injuriesByTeamId: options?.injuriesByTeamId ?? {},
-    injuriesMeta: options?.injuriesMeta ?? null,
-  });
-  const injuryBadgeHtml = injurySummary.available
-    ? `<div class="injury-badge-row"><span class="injury-pill injury-pill-${escapeHtml(injurySummary.badgeTone)}">${escapeHtml(injurySummary.badgeText)}</span></div>`
-    : "";
-  const injuryDetailHtml = injurySummary.available
-    ? [
-        `<h5>Reporte oficial de lesiones (ESPN)</h5>`,
-        `<div class="injury-team-grid">`,
-        renderInjuryTeamList(homeTeam || "Equipo local", injurySummary.homeEntries),
-        renderInjuryTeamList(awayTeam || "Equipo visitante", injurySummary.awayEntries),
-        `</div>`,
-      ].join("")
-    : "";
-
   const movementRaw =
     signal.signal_id !== null &&
     signal.signal_id !== undefined &&
@@ -881,18 +992,6 @@ function renderSingleSimpleCard(signal, options) {
     : "";
 
   const hp = details.highProbFilter;
-  const highProbBadge = hp
-    ? ` <span class="badge badge-high-prob">Alta Probabilidad (&gt;= ${escapeHtml(formatPercent(hp.minBlendedProb ?? 0.67, 0))})</span>`
-    : "";
-  const highProbMetricsHtml = hp
-    ? [
-        `<div class="high-prob-metrics">`,
-        `<div class="hp-metric"><span class="hp-label">Prob. estimada</span><strong>${escapeHtml(formatPercent(signal.model_prob, 1))}</strong></div>`,
-        `<div class="hp-metric"><span class="hp-label">Cuota</span><strong>${escapeHtml(formatOdds(signal.decimal_odds))}</strong></div>`,
-        `<div class="hp-metric"><span class="hp-label">EV%</span><strong>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</strong></div>`,
-        `</div>`,
-      ].join("")
-    : "";
   const highProbFilterRowsHtml = hp
     ? [
         `<dt>Filtro Alta Probabilidad<span class="help-line">Doble puerta: probabilidad calibrada y EV minimo exigido.</span></dt>`,
@@ -924,32 +1023,38 @@ function renderSingleSimpleCard(signal, options) {
     (!Array.isArray(signal.breakers) || signal.breakers.length === 0) &&
     isFiniteNum(signal.recommended_stake_pct) &&
     signal.recommended_stake_pct > 0;
+  const bookLabel =
+    typeof signal.bookmaker_key === "string" && signal.bookmaker_key.trim()
+      ? signal.bookmaker_key.trim()
+      : "—";
 
   return [
-    `<article class="simple-card ${cardTone}">`,
-    `<div class="simple-card-head">`,
-    `<div><div class="simple-matchup">${matchupHeader}</div><div class="simple-meta"><code>${escapeHtml(signal.game_id)}</code> · ${escapeHtml(tipoffMeta)}${highProbBadge}${altBadge}${simBadge}</div>${injuryBadgeHtml}</div>`,
-    `<div class="simple-verdict">${renderCompactVerdictBadge(signal.verdict)}<div class="simple-verdict-sub">${escapeHtml(subtitle)}</div></div>`,
-    `</div>`,
+    `<section class="pick-subcard simple-card ${cardTone}">`,
+    `<div class="pick-subcard-head">`,
     `<div class="simple-bet-box">`,
-    `<div class="simple-bet-title">${escapeHtml(bet.title)}</div>`,
+    `<div class="simple-bet-title">${escapeHtml(bet.title)}${altBadge}</div>`,
     `<p class="simple-bet-expl">${escapeHtml(bet.explanation)}</p>`,
     `</div>`,
-    highProbMetricsHtml,
+    `<div class="simple-verdict">${renderCompactVerdictBadge(signal.verdict)}<div class="simple-verdict-sub">${escapeHtml(subtitle)}</div></div>`,
+    `</div>`,
+    `<div class="pick-kpi-strip">`,
+    `<div class="pick-kpi"><span class="pick-kpi-label">Prob. estimada</span><strong class="pick-kpi-value">${escapeHtml(formatPercent(signal.model_prob, 1))}</strong></div>`,
+    `<div class="pick-kpi"><span class="pick-kpi-label">EV%</span><strong class="pick-kpi-value ${evToneClass}">${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</strong></div>`,
+    `<div class="pick-kpi pick-kpi-odds"><span class="pick-kpi-label">Cuota + Casa</span><strong class="pick-kpi-value">${escapeHtml(formatOdds(signal.decimal_odds))} · ${escapeHtml(bookLabel)}</strong></div>`,
+    `</div>`,
     `<div class="simple-stake-row">`,
     `<div><span class="simple-stake-label">Riesgo sugerido:</span> <strong>${escapeHtml(stake.label)}</strong>${stake.note ? `<div class="muted">${escapeHtml(stake.note)}</div>` : ""}</div>`,
-    `<div class="simple-odds-chip">Cuota ${escapeHtml(formatOdds(signal.decimal_odds))} · ${escapeHtml(signal.bookmaker_key)}</div>`,
     `</div>`,
     `<p class="simple-reason">${escapeHtml(reason)}</p>`,
     `<details class="signal-details">`,
-    `<summary>Mas informacion / ¿Por que?</summary>`,
+    `<summary class="details-trigger">Mas informacion / ¿Por que?</summary>`,
     `<div class="details-body">`,
     `<dl class="kv-grid">`,
     `<dt>Prob. modelo vs mercado<span class="help-line">Estimacion del modelo frente al mercado sin margen.</span></dt><dd>${escapeHtml(formatPercent(signal.model_prob, 2))} vs ${escapeHtml(formatPercent(signal.market_fair_prob, 2))}</dd>`,
     `<dt>Cuota ofrecida vs justa<span class="help-line">Pago de la casa frente al minimo para empatar segun el modelo.</span></dt><dd>${escapeHtml(formatOdds(signal.decimal_odds))} vs ${escapeHtml(formatOdds(signal.fair_odds))}</dd>`,
     `<dt>EV%<span class="help-line">Ventaja esperada promedio por cada 100 unidades jugadas.</span></dt><dd>${escapeHtml(formatSignedPercent(signal.ev_pct, 2))}</dd>`,
     `<dt>Kelly rec. vs efectivo<span class="help-line">Porcentaje calculado (0.25x) frente al aplicado tras frenos.</span></dt><dd>${escapeHtml(formatRawPercent(signal.recommended_stake_pct, 2))} vs ${escapeHtml(formatRawPercent(signal.stake_pct, 2))}</dd>`,
-    `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(signal.bookmaker_key)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
+    `<dt>Cortacircuitos<span class="help-line">Frenos de seguridad activos, casa y version del modelo.</span></dt><dd>${escapeHtml(breakersList)} · ${escapeHtml(bookLabel)} · <code>${escapeHtml(signal.model_version)}</code></dd>`,
     highProbFilterRowsHtml,
     sanityGuardRowsHtml,
     movementRowHtml,
@@ -959,7 +1064,6 @@ function renderSingleSimpleCard(signal, options) {
     `<p class="muted">Proyeccion cruda (μ, σ): no incluida en el snapshot actual.</p>`,
     `<h5>Auditoria cualitativa (Gemini)</h5>`,
     geminiBlock,
-    injuryDetailHtml,
     details.warnings.length
       ? `<div class="banner banner-warn">${escapeHtml(details.warnings.join(" · "))}</div>`
       : "",
@@ -970,6 +1074,115 @@ function renderSingleSimpleCard(signal, options) {
     `<button type="button" class="btn-sm btn-secondary" data-action="prefill-gemini" data-game-id="${escapeHtml(signal.game_id)}" data-tipoff="${escapeHtml(signal.tipoff_utc)}" data-signal-id="${sigIdAttr}" data-math-passed="${mathPassed ? "true" : "false"}">Auditar con Gemini</button>`,
     `</div>`,
     `</div></details>`,
+    `</section>`,
+  ].join("");
+}
+
+function renderGameGroupCard(group, options, isHighProbMode = false) {
+  const gamesById =
+    options && options.gamesById && typeof options.gamesById === "object"
+      ? options.gamesById
+      : {};
+  const gameInfo = Object.hasOwn(gamesById, group.gameId)
+    ? gamesById[group.gameId]
+    : null;
+  const homeTeam =
+    gameInfo && typeof gameInfo.home_team_name === "string"
+      ? gameInfo.home_team_name
+      : "";
+  const awayTeam =
+    gameInfo && typeof gameInfo.away_team_name === "string"
+      ? gameInfo.away_team_name
+      : "";
+  const matchupHeader =
+    homeTeam && awayTeam
+      ? `${escapeHtml(homeTeam)} vs ${escapeHtml(awayTeam)}`
+      : `Partido ${escapeHtml(group.gameId)}`;
+  const tipoffMeta = group.tipoffUtc ? formatUtcTimestamp(group.tipoffUtc) : "—";
+
+  const homeTeamId =
+    gameInfo && typeof gameInfo.home_team_id === "string" ? gameInfo.home_team_id : "";
+  const awayTeamId =
+    gameInfo && typeof gameInfo.away_team_id === "string" ? gameInfo.away_team_id : "";
+  const injurySummary = summarizeMatchupInjuries({
+    homeTeamId,
+    awayTeamId,
+    injuriesByTeamId: options?.injuriesByTeamId ?? {},
+    injuriesMeta: options?.injuriesMeta ?? null,
+  });
+
+  let highProbMinProb = null;
+  let hasHighProbPick = false;
+  for (const pick of group.picks) {
+    const parsed = parseJsonSafe(pick.raw_odds_json);
+    const hp = parsed.ok ? parseHighProbFilter(parsed.value) : null;
+    if (hp) {
+      hasHighProbPick = true;
+      highProbMinProb = hp.minBlendedProb ?? 0.67;
+      break;
+    }
+  }
+  const highProbBadge =
+    hasHighProbPick || isHighProbMode
+      ? ` <span class="badge badge-high-prob">Alta Probabilidad (&gt;= ${escapeHtml(formatPercent(highProbMinProb ?? 0.67, 0))})</span>`
+      : "";
+  const simBadge =
+    options?.readinessStatus === "LISTA_PARA_OPERAR"
+      ? ""
+      : ` <span class="badge badge-review">Simulado / EN_PRUEBAS</span>`;
+  const pickCountLabel = `${group.picks.length} ${group.picks.length === 1 ? "jugada" : "jugadas"}`;
+
+  const groupTone =
+    group.counts.APROBAR > 0
+      ? "game-group-approve"
+      : group.counts.REVISION_MANUAL > 0
+        ? "game-group-review"
+        : "game-group-discard";
+
+  const summaryPills = [];
+  if (group.counts.APROBAR > 0) {
+    summaryPills.push(`<span class="badge badge-approve">${group.counts.APROBAR} APROBAR</span>`);
+  }
+  if (group.counts.REVISION_MANUAL > 0) {
+    summaryPills.push(
+      `<span class="badge badge-review">${group.counts.REVISION_MANUAL} REVISION_MANUAL</span>`
+    );
+  }
+  if (group.counts.DESCARTAR > 0) {
+    summaryPills.push(`<span class="badge badge-discard">${group.counts.DESCARTAR} DESCARTAR</span>`);
+  }
+
+  const injuryBadgeHtml = injurySummary.available
+    ? `<div class="injury-badge-row"><span class="injury-pill injury-pill-${escapeHtml(injurySummary.badgeTone)}">${escapeHtml(injurySummary.badgeText)}</span></div>`
+    : "";
+  const injuryDetailsHtml = injurySummary.available
+    ? [
+        `<details class="game-injuries-details">`,
+        `<summary class="details-trigger details-trigger-subtle">Reporte oficial de lesiones (ESPN)</summary>`,
+        `<div class="details-body"><div class="injury-team-grid">`,
+        renderInjuryTeamList(homeTeam || "Equipo local", injurySummary.homeEntries),
+        renderInjuryTeamList(awayTeam || "Equipo visitante", injurySummary.awayEntries),
+        `</div></div></details>`,
+      ].join("")
+    : "";
+
+  const sharedContext = { homeTeam, awayTeam };
+  const subCardsHtml = group.picks
+    .map((sig) => renderPickSubCard(sig, sharedContext, options))
+    .join("");
+
+  return [
+    `<article class="game-group-card ${groupTone} anim-card-in" data-game-id="${escapeHtml(group.gameId)}">`,
+    `<header class="game-group-header">`,
+    `<div class="game-group-head-main">`,
+    `<div class="simple-matchup">${matchupHeader}</div>`,
+    `<div class="simple-meta"><code>${escapeHtml(group.gameId)}</code> · ${escapeHtml(tipoffMeta)} · <span class="chip">${escapeHtml(pickCountLabel)}</span>${highProbBadge}${simBadge}</div>`,
+    injuryBadgeHtml,
+    `</div>`,
+    `<div class="game-group-summary">${summaryPills.join(" ")}</div>`,
+    `</header>`,
+    `<div class="game-group-picks">${subCardsHtml}</div>`,
+    injuryDetailsHtml,
     `</article>`,
   ].join("");
 }
@@ -1100,10 +1313,21 @@ export function renderHighProbQuotaNotice(budget, maxEvents = 2) {
 }
 
 /**
- * Render beginner-friendly Modo Simple cards with APROBAR/REVISION_MANUAL first
- * and DESCARTAR grouped inside a collapsed native <details> element (Spec 09 §5.2, Q5).
+ * Render beginner-friendly Modo Simple cards grouped by game_id (one mother card per game)
+ * with picks sorted APROBAR > REVISION_MANUAL > DESCARTAR, then EV% / probability desc.
+ * Supports shimmer skeleton loading state when options.isLoading is true.
  */
 export function renderSimpleSignalCards(analysis, options = {}) {
+  if (options && options.isLoading === true) {
+    const progress =
+      options.showProgressBar === false
+        ? ""
+        : renderLoadingProgressBanner(
+            "analyze",
+            options.loadingMessage || "Consultando cuotas y calculando probabilidades..."
+          );
+    return `${progress}${renderAnalysisSkeletons(options.skeletonCount ?? 2)}`;
+  }
   if (!analysis || typeof analysis !== "object") {
     return `<div class="empty-state"><p>Pulsa <strong>Analizar jornada completa</strong> o elige un partido para ver las jugadas traducidas a lenguaje sencillo.</p></div>`;
   }
@@ -1113,12 +1337,12 @@ export function renderSimpleSignalCards(analysis, options = {}) {
     ? `<div class="banner banner-warn"><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
     : "";
   const funnelHtml = renderHighProbFunnel(analysis.quota_summary);
+  const isHighProbMode = analysis.mode === "high_prob_alternates";
 
   if (signals.length === 0) {
-    const emptyMsg =
-      analysis.mode === "high_prob_alternates"
-        ? "Ninguna linea cumplio simultaneamente prob. calibrada >= 67% y EV >= minimo exigido. Es normal en mercados eficientes."
-        : "No se encontraron lineas evaluables para este analisis. Revisa si hay partidos programados y cuotas disponibles.";
+    const emptyMsg = isHighProbMode
+      ? "Ninguna linea cumplio simultaneamente prob. calibrada >= 67% y EV >= minimo exigido. Es normal en mercados eficientes."
+      : "No se encontraron lineas evaluables para este analisis. Revisa si hay partidos programados y cuotas disponibles.";
     return `${funnelHtml}${warnHtml}<div class="empty-state"><p>${escapeHtml(emptyMsg)}</p></div>`;
   }
 
@@ -1136,19 +1360,23 @@ export function renderSimpleSignalCards(analysis, options = {}) {
     }
   }
 
-  const primaryCards = [...approved, ...review]
-    .map((sig) => renderSingleSimpleCard(sig, options))
+  const primaryGroups = groupSignalsByGame([...approved, ...review]);
+  const discardedGroups = groupSignalsByGame(discarded);
+
+  const primaryCards = primaryGroups
+    .map((group) => renderGameGroupCard(group, options, isHighProbMode))
     .join("");
-  const discardedCards = discarded
-    .map((sig) => renderSingleSimpleCard(sig, options))
+  const discardedCards = discardedGroups
+    .map((group) => renderGameGroupCard(group, options, isHighProbMode))
     .join("");
 
-  const summary = `<div class="summary-line">Resumen: <strong>${approved.length}</strong> APROBAR · <strong>${review.length}</strong> REVISION_MANUAL · <strong>${discarded.length}</strong> DESCARTAR</div>`;
+  const totalGames = groupSignalsByGame(signals).length;
+  const summary = `<div class="summary-line">Resumen: <strong>${totalGames}</strong> ${totalGames === 1 ? "partido" : "partidos"} · <strong>${approved.length}</strong> APROBAR · <strong>${review.length}</strong> REVISION_MANUAL · <strong>${discarded.length}</strong> DESCARTAR</div>`;
   const primarySection = primaryCards
-    ? `<div class="simple-cards-grid">${primaryCards}</div>`
+    ? `<div class="game-groups-list">${primaryCards}</div>`
     : `<p class="muted">Ninguna jugada paso a APROBAR ni quedo en REVISION_MANUAL en este analisis.</p>`;
   const discardedSection = discarded.length
-    ? `<details class="discarded-group"><summary>Ver partidos descartados (${discarded.length})</summary><div class="simple-cards-grid">${discardedCards}</div></details>`
+    ? `<details class="discarded-group"><summary>Ver partidos descartados (${discarded.length})</summary><div class="game-groups-list">${discardedCards}</div></details>`
     : "";
 
   return `${summary}${funnelHtml}${warnHtml}${primarySection}${discardedSection}`;

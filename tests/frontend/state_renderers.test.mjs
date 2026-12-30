@@ -608,5 +608,35 @@ describe("T05 — state.mjs & renderers.mjs (E01-E06, E11-E12, E16, INV-UI-01..0
     assert.equal(switched.practiceBankroll, 500);
     assert.equal(switched.practiceCurrency, "€");
     assert.equal(switched.viewMode, "simple");
+
+    // Loading state transitions & league-switch purge
+    let loading = reduceState(switched, {
+      type: "SET_LOADING",
+      payload: { action: "analyze_slate", message: "Consultando cuotas..." },
+    });
+    assert.equal(loading.busy, true);
+    assert.equal(loading.loadingAction, "analyze_slate");
+    assert.equal(loading.loadingMessage, "Consultando cuotas...");
+
+    loading = reduceState(loading, { type: "SET_BUSY", payload: true });
+    assert.equal(loading.loadingAction, "analyze_slate");
+
+    const clearedByBusy = reduceState(loading, { type: "SET_BUSY", payload: false });
+    assert.equal(clearedByBusy.busy, false);
+    assert.equal(clearedByBusy.loadingAction, null);
+    assert.equal(clearedByBusy.loadingMessage, "");
+
+    const loadingAgain = reduceState(clearedByBusy, {
+      type: "SET_LOADING",
+      payload: { action: "refresh_schedule", message: "Actualizando..." },
+    });
+    const purgedByLeague = reduceState(loadingAgain, { type: "SELECT_LEAGUE", payload: "nba" });
+    assert.equal(purgedByLeague.loadingAction, null);
+    assert.equal(purgedByLeague.loadingMessage, "");
+
+    const clearedByNull = reduceState(loadingAgain, { type: "SET_LOADING", payload: null });
+    assert.equal(clearedByNull.busy, false);
+    assert.equal(clearedByNull.loadingAction, null);
+    assert.equal(clearedByNull.loadingMessage, "");
   });
 });

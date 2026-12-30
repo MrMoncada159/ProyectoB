@@ -51,6 +51,8 @@ export function createInitialState() {
     leagueWarnings: Object.freeze([]),
     globalError: null,
     busy: false,
+    loadingAction: null,
+    loadingMessage: "",
   });
 }
 
@@ -192,8 +194,37 @@ export function clearUiPreferences(storage) {
 export function reduceState(state, action) {
   const payload = action ? action.payload : undefined;
   switch (action?.type) {
-    case "SET_BUSY":
-      return Object.freeze({ ...state, busy: Boolean(payload) });
+    case "SET_BUSY": {
+      const nextBusy = Boolean(payload);
+      return Object.freeze({
+        ...state,
+        busy: nextBusy,
+        loadingAction: nextBusy ? state.loadingAction : null,
+        loadingMessage: nextBusy ? state.loadingMessage : "",
+      });
+    }
+
+    case "SET_LOADING": {
+      const info = payload && typeof payload === "object" ? payload : null;
+      const actionName =
+        info && typeof info.action === "string" ? info.action.trim() : "";
+      if (!actionName) {
+        return Object.freeze({
+          ...state,
+          busy: false,
+          loadingAction: null,
+          loadingMessage: "",
+        });
+      }
+      const message =
+        typeof info.message === "string" ? info.message.trim() : "";
+      return Object.freeze({
+        ...state,
+        busy: true,
+        loadingAction: actionName,
+        loadingMessage: message,
+      });
+    }
 
     case "SET_ERROR":
       return Object.freeze({ ...state, globalError: payload ?? null });
@@ -383,6 +414,8 @@ export function reduceState(state, action) {
         metrics: null,
         leagueWarnings: Object.freeze([]),
         globalError: null,
+        loadingAction: null,
+        loadingMessage: "",
       });
     }
 

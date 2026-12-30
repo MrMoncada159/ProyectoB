@@ -10,6 +10,7 @@ import {
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
   renderHighProbQuotaNotice,
+  renderLoadingProgressBanner,
   renderScheduleFeedback,
   renderSimpleSignalCards,
 } from "./explainers.mjs";
@@ -115,9 +116,44 @@ function syncViewTabs(doc, viewMode) {
   }
 }
 
+const ANALYSIS_LOADING_ACTIONS = new Set([
+  "analyze_slate",
+  "analyze_game",
+  "analyze_high_prob_slate",
+  "analyze_high_prob_game",
+  "analyze_adv_slate",
+  "analyze_adv_game",
+]);
+
+function syncButtonLoading(doc, id, { isLoading, idleLabel, loadingLabel, disabled = false }) {
+  const btn = byId(doc, id);
+  if (!btn) {
+    return;
+  }
+  while (btn.firstChild) {
+    btn.removeChild(btn.firstChild);
+  }
+  btn.classList.toggle("is-loading", Boolean(isLoading));
+  if (isLoading) {
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    const spinner = doc.createElement("span");
+    spinner.className = "btn-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    btn.appendChild(spinner);
+    btn.appendChild(doc.createTextNode(loadingLabel));
+  } else {
+    btn.disabled = Boolean(disabled);
+    btn.removeAttribute("aria-busy");
+    btn.appendChild(doc.createTextNode(idleLabel));
+  }
+}
+
 export function initApp(doc = globalThis.document, win = globalThis.window, apiClient = null) {
   const client = apiClient ?? createApiClient(win.fetch.bind(win));
   const storage = getStorageSafe(win);
+  let activeTask = false;
+  let budgetLoading = false;
   let state = reduceState(createInitialState(), {
     type: "HYDRATE_UI_PREFS",
     payload: loadUiPreferences(storage),
@@ -184,13 +220,27 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     if (dateInput && dateInput.value !== state.scheduleDateFilter) {
       dateInput.value = state.scheduleDateFilter;
     }
-    const refreshScheduleBtn = byId(doc, "btn-refresh-schedule");
-    if (refreshScheduleBtn) {
-      refreshScheduleBtn.disabled = Boolean(state.scheduleRefreshing);
-      refreshScheduleBtn.textContent = state.scheduleRefreshing
-        ? "Actualizando..."
-        : "Actualizar calendario";
-    }
+    const action = state.loadingAction;
+    const isBusy = Boolean(state.busy);
+    const isAnalysisBusy = ANALYSIS_LOADING_ACTIONS.has(action);
+    const isHighProb = state.analysisMode === "high_prob_alternates";
+
+    const loadingBarHtml = renderLoadingProgressBanner(action, state.loadingMessage);
+    setHtml(doc, "simple-loading-bar", loadingBarHtml);
+    setHtml(doc, "advanced-loading-bar", loadingBarHtml);
+
+    syncButtonLoading(doc, "btn-refresh-system", {
+      isLoading: action === "refresh_system",
+      idleLabel: "Actualizar estado",
+      loadingLabel: "Actualizando estado...",
+      disabled: isBusy && action !== "refresh_system",
+    });
+    syncButtonLoading(doc, "btn-refresh-schedule", {
+      isLoading: Boolean(state.scheduleRefreshing) || action === "refresh_schedule",
+      idleLabel: "Actualizar calendario",
+      loadingLabel: "Actualizando calendario...",
+      disabled: isBusy && action !== "refresh_schedule",
+    });
     setHtml(
       doc,
       "simple-schedule-feedback",
@@ -199,7 +249,6 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
     syncGameSelect(doc, state.scheduledGames, state.selectedGameId, state.scheduleDateFilter);
 
-    const isHighProb = state.analysisMode === "high_prob_alternates";
     const btnStd = byId(doc, "btn-mode-standard");
     const btnHp = byId(doc, "btn-mode-high-prob");
     const hpControls = byId(doc, "high-prob-controls");
@@ -209,11 +258,68 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     if (btnStd) {
       btnStd.classList.toggle("is-active", !isHighProb);
       btnStd.setAttribute("aria-pressed", isHighProb ? "false" : "true");
+      btnStd.disabled = isAnalysisBusy;
     }
     if (btnHp) {
       btnHp.classList.toggle("is-active", isHighProb);
       btnHp.setAttribute("aria-pressed", isHighProb ? "true" : "false");
     }
+    const isHpAnalyzing =
+      action === "analyze_high_prob_slate" || action === "analyze_high_prob_game";
+    syncButtonLoading(doc, "btn-mode-high-prob", {
+      isLoading: budgetLoading || isHpAnalyzing,
+      idleLabel: "Alta Probabilidad (>= 67%)",
+      loadingLabel: budgetLoading ? "Consultando cuota..." : "Analizando alta prob...",
+      disabled: isAnalysisBusy && !isHpAnalyzing,
+    });
+    syncButtonLoading(doc, "btn-simple-analyze-slate", {
+      isLoading: action === "analyze_slate" || action === "analyze_high_prob_slate",
+      idleLabel: "Analizar jornada completa",
+      loadingLabel:
+        action === "analyze_high_prob_slate"
+          ? "Buscando alternativas..."
+          : "Analizando jornada...",
+      disabled: isBusy && action !== "analyze_slate" && action !== "analyze_high_prob_slate",
+    });
+    syncButtonLoading(doc, "btn-simple-analyze-game", {
+      isLoading: action === "analyze_game" || action === "analyze_high_prob_game",
+      idleLabel: "Analizar partido seleccionado",
+      loadingLabel:
+        action === "analyze_high_prob_game"
+          ? "Buscando alternativas..."
+          : "Analizando partido...",
+      disabled: isBusy && action !== "analyze_game" && action !== "analyze_high_prob_game",
+    });
+    syncButtonLoading(doc, "btn-analyze-slate", {
+      isLoading: action === "analyze_adv_slate",
+      idleLabel: "Analizar jornada completa",
+      loadingLabel: "Analizando jornada...",
+      disabled: isBusy && action !== "analyze_adv_slate",
+    });
+    syncButtonLoading(doc, "btn-analyze-game", {
+      isLoading: action === "analyze_adv_game",
+      idleLabel: "Analizar partido",
+      loadingLabel: "Analizando partido...",
+      disabled: isBusy && action !== "analyze_adv_game",
+    });
+    syncButtonLoading(doc, "btn-run-gemini", {
+      isLoading: action === "run_gemini",
+      idleLabel: "Ejecutar auditoria Gemini",
+      loadingLabel: "Auditando con Gemini...",
+      disabled: isBusy && action !== "run_gemini",
+    });
+    syncButtonLoading(doc, "btn-settle", {
+      isLoading: action === "settle_signal",
+      idleLabel: "Liquidar senal",
+      loadingLabel: "Liquidando senal...",
+      disabled: isBusy && action !== "settle_signal",
+    });
+    syncButtonLoading(doc, "btn-submit-review", {
+      isLoading: action === "submit_review",
+      idleLabel: "Registrar revision",
+      loadingLabel: "Registrando revision...",
+      disabled: isBusy && action !== "submit_review",
+    });
     if (hpControls) {
       hpControls.hidden = !isHighProb;
     }
@@ -248,6 +354,10 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         injuriesByTeamId: state.injuriesByTeamId,
         injuriesMeta: state.injuriesReport,
         lineMovementsBySignalId: state.lineMovementsBySignalId,
+        isLoading: isAnalysisBusy,
+        showProgressBar: false,
+        loadingMessage: state.loadingMessage,
+        skeletonCount: isHighProb ? 2 : 3,
       })
     );
     setHtml(doc, "league-board", renderLeagueBoardAndGate(state.leagueStatus));
@@ -379,24 +489,39 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     }
   }
 
-  async function runSafe(task) {
+  async function runSafe(task, loadingMeta = null) {
+    if (activeTask) {
+      return;
+    }
+    activeTask = true;
     dispatch({ type: "CLEAR_ERROR" });
-    dispatch({ type: "SET_BUSY", payload: true });
+    if (loadingMeta && typeof loadingMeta.action === "string") {
+      dispatch({ type: "SET_LOADING", payload: loadingMeta });
+    } else {
+      dispatch({ type: "SET_BUSY", payload: true });
+    }
     try {
       await task();
     } catch (err) {
       const errorPayload = formatFriendlyApiError(err);
       dispatch({ type: "SET_ERROR", payload: errorPayload });
     } finally {
-      dispatch({ type: "SET_BUSY", payload: false });
+      activeTask = false;
+      dispatch({ type: "SET_LOADING", payload: null });
     }
   }
 
   async function bootstrap() {
-    await runSafe(async () => {
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+    await runSafe(
+      async () => {
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: "load_league",
+        message: "Cargando estado operativo, partidos y metricas...",
+      }
+    );
   }
 
   function bindLeagueClick(containerId) {
@@ -410,7 +535,10 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
         return;
       }
       dispatch({ type: "SELECT_LEAGUE", payload: nextLeague });
-      void runSafe(refreshLeagueSlices);
+      void runSafe(refreshLeagueSlices, {
+        action: "load_league",
+        message: "Cargando partidos, lesiones y metricas de la liga...",
+      });
     });
   }
 
@@ -465,15 +593,22 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
       return;
     }
     const lid = state.activeLeagueId;
-    const budget = await client
-      .getHighProbBudget(lid, {
-        as_of_utc: asOf,
-        game_id: state.selectedGameId || undefined,
-        regions: state.highProbRegions,
-      })
-      .catch(() => null);
-    if (state.activeLeagueId === lid && state.analysisMode === "high_prob_alternates") {
-      dispatch({ type: "SET_HIGH_PROB_BUDGET", payload: budget });
+    budgetLoading = true;
+    render();
+    try {
+      const budget = await client
+        .getHighProbBudget(lid, {
+          as_of_utc: asOf,
+          game_id: state.selectedGameId || undefined,
+          regions: state.highProbRegions,
+        })
+        .catch(() => null);
+      if (state.activeLeagueId === lid && state.analysisMode === "high_prob_alternates") {
+        dispatch({ type: "SET_HIGH_PROB_BUDGET", payload: budget });
+      }
+    } finally {
+      budgetLoading = false;
+      render();
     }
   }
 
@@ -552,52 +687,65 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
     const nextDate = typeof event.target.value === "string" ? event.target.value.trim() : "";
     dispatch({ type: "SET_SCHEDULE_DATE", payload: nextDate });
     dispatch({ type: "SET_SCHEDULE_FEEDBACK", payload: null });
-    void runSafe(() => reloadScheduledGames(nextDate));
+    void runSafe(() => reloadScheduledGames(nextDate), {
+      action: "load_league",
+      message: "Filtrando partidos programados para la fecha seleccionada...",
+    });
   });
 
   byId(doc, "btn-clear-schedule-date")?.addEventListener("click", () => {
     dispatch({ type: "SET_SCHEDULE_DATE", payload: "" });
     dispatch({ type: "SET_SCHEDULE_FEEDBACK", payload: null });
-    void runSafe(() => reloadScheduledGames(""));
-  });
-
-  byId(doc, "btn-refresh-schedule")?.addEventListener("click", () => {
-    void runSafe(async () => {
-      const lid = state.activeLeagueId;
-      const activeDate = state.scheduleDateFilter;
-      dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: true });
-      try {
-        const resp = await client.refreshScheduledGames(lid, {
-          days: 5,
-          start_date: activeDate || null,
-        });
-        if (state.activeLeagueId !== lid) {
-          return;
-        }
-        dispatch({
-          type: "SET_SCHEDULE_FEEDBACK",
-          payload: buildRefreshFeedback(resp),
-        });
-        if (activeDate) {
-          await reloadScheduledGames(activeDate);
-        } else {
-          dispatch({
-            type: "SET_SCHEDULED_GAMES",
-            payload: resp && Array.isArray(resp.games) ? resp.games : [],
-          });
-        }
-        await refreshSystem();
-      } finally {
-        dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: false });
-      }
+    void runSafe(() => reloadScheduledGames(""), {
+      action: "load_league",
+      message: "Cargando todos los proximos partidos programados...",
     });
   });
 
+  byId(doc, "btn-refresh-schedule")?.addEventListener("click", () => {
+    void runSafe(
+      async () => {
+        const lid = state.activeLeagueId;
+        const activeDate = state.scheduleDateFilter;
+        dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: true });
+        try {
+          const resp = await client.refreshScheduledGames(lid, {
+            days: 5,
+            start_date: activeDate || null,
+          });
+          if (state.activeLeagueId !== lid) {
+            return;
+          }
+          dispatch({
+            type: "SET_SCHEDULE_FEEDBACK",
+            payload: buildRefreshFeedback(resp),
+          });
+          if (activeDate) {
+            await reloadScheduledGames(activeDate);
+          } else {
+            dispatch({
+              type: "SET_SCHEDULED_GAMES",
+              payload: resp && Array.isArray(resp.games) ? resp.games : [],
+            });
+          }
+          await refreshSystem();
+        } finally {
+          dispatch({ type: "SET_SCHEDULE_REFRESHING", payload: false });
+        }
+      },
+      {
+        action: "refresh_schedule",
+        message: "Actualizando calendario de partidos futuros...",
+      }
+    );
+  });
+
   byId(doc, "btn-simple-analyze-slate")?.addEventListener("click", () => {
-    void runSafe(async () => {
-      const asOf = await ensureAsOfUtc();
-      const result =
-        state.analysisMode === "high_prob_alternates"
+    const isHp = state.analysisMode === "high_prob_alternates";
+    void runSafe(
+      async () => {
+        const asOf = await ensureAsOfUtc();
+        const result = isHp
           ? await client.analyzeHighProb(state.activeLeagueId, {
               as_of_utc: asOf,
               max_events: state.highProbMaxEvents,
@@ -609,25 +757,33 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
               include_alternates: Boolean(byId(doc, "simple-alternates")?.checked),
               manual_override: false,
             });
-      dispatch({ type: "SET_ANALYSIS", payload: result });
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+        dispatch({ type: "SET_ANALYSIS", payload: result });
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: isHp ? "analyze_high_prob_slate" : "analyze_slate",
+        message: isHp
+          ? "Buscando lineas alternativas (>= 67%) y filtrando margen (vig)..."
+          : "Consultando cuotas y calculando probabilidades de la jornada...",
+      }
+    );
   });
 
   byId(doc, "btn-simple-analyze-game")?.addEventListener("click", () => {
-    void runSafe(async () => {
-      const gameId = state.selectedGameId || byId(doc, "simple-game-select")?.value || "";
-      if (!gameId) {
-        throw {
-          errorCode: "validation_error",
-          message: "No hay partido programado seleccionado para analizar.",
-        };
-      }
-      const asOf = await ensureAsOfUtc();
-      const newsRaw = byId(doc, "simple-news")?.value.trim() ?? "";
-      const result =
-        state.analysisMode === "high_prob_alternates"
+    const isHp = state.analysisMode === "high_prob_alternates";
+    void runSafe(
+      async () => {
+        const gameId = state.selectedGameId || byId(doc, "simple-game-select")?.value || "";
+        if (!gameId) {
+          throw {
+            errorCode: "validation_error",
+            message: "No hay partido programado seleccionado para analizar.",
+          };
+        }
+        const asOf = await ensureAsOfUtc();
+        const newsRaw = byId(doc, "simple-news")?.value.trim() ?? "";
+        const result = isHp
           ? await client.analyzeHighProb(state.activeLeagueId, {
               as_of_utc: asOf,
               game_id: gameId,
@@ -643,95 +799,129 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
               news_text: newsRaw || null,
               manual_override: false,
             });
-      dispatch({ type: "SET_ANALYSIS", payload: result });
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+        dispatch({ type: "SET_ANALYSIS", payload: result });
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: isHp ? "analyze_high_prob_game" : "analyze_game",
+        message: isHp
+          ? "Consultando lineas alternativas (>= 67%) para el partido..."
+          : "Consultando cuotas y calculando probabilidades del partido...",
+      }
+    );
   });
 
   byId(doc, "btn-refresh-system")?.addEventListener("click", () => {
-    void runSafe(refreshSystem);
+    void runSafe(refreshSystem, {
+      action: "refresh_system",
+      message: "Actualizando estado operativo y cuotas diarias...",
+    });
   });
 
   byId(doc, "btn-apply-asof")?.addEventListener("click", () => {
-    void runSafe(async () => {
-      const next = readAsOfUtc();
-      if (!isValidIsoUtc(next)) {
-        throw { errorCode: "invalid_as_of_utc", message: "Usa formato ISO-8601 UTC terminado en Z." };
+    void runSafe(
+      async () => {
+        const next = readAsOfUtc();
+        if (!isValidIsoUtc(next)) {
+          throw { errorCode: "invalid_as_of_utc", message: "Usa formato ISO-8601 UTC terminado en Z." };
+        }
+        dispatch({ type: "SET_AS_OF_UTC", payload: next });
+        await refreshLeagueSlices();
+      },
+      {
+        action: "load_league",
+        message: "Recalculando tablero para el corte causal indicado...",
       }
-      dispatch({ type: "SET_AS_OF_UTC", payload: next });
-      await refreshLeagueSlices();
-    });
+    );
   });
 
   byId(doc, "btn-analyze-slate")?.addEventListener("click", () => {
-    void runSafe(async () => {
-      const asOf = await ensureAsOfUtc();
-      const payload = {
-        as_of_utc: asOf,
-        include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
-        manual_override: Boolean(byId(doc, "analyze-override")?.checked),
-      };
-      const result = await client.analyzeSlate(state.activeLeagueId, payload);
-      dispatch({ type: "SET_ANALYSIS", payload: result });
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+    void runSafe(
+      async () => {
+        const asOf = await ensureAsOfUtc();
+        const payload = {
+          as_of_utc: asOf,
+          include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
+          manual_override: Boolean(byId(doc, "analyze-override")?.checked),
+        };
+        const result = await client.analyzeSlate(state.activeLeagueId, payload);
+        dispatch({ type: "SET_ANALYSIS", payload: result });
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: "analyze_adv_slate",
+        message: "Consultando cuotas y calculando probabilidades de la jornada...",
+      }
+    );
   });
 
   byId(doc, "analyze-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runSafe(async () => {
-      const gameId = byId(doc, "analyze-game-id")?.value.trim() ?? "";
-      if (!gameId) {
-        throw { errorCode: "validation_error", message: "Ingresa game_id para analisis individual." };
+    void runSafe(
+      async () => {
+        const gameId = byId(doc, "analyze-game-id")?.value.trim() ?? "";
+        if (!gameId) {
+          throw { errorCode: "validation_error", message: "Ingresa game_id para analisis individual." };
+        }
+        const asOf = await ensureAsOfUtc();
+        const newsRaw = byId(doc, "analyze-news")?.value.trim() ?? "";
+        const payload = {
+          game_id: gameId,
+          as_of_utc: asOf,
+          include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
+          news_text: newsRaw || null,
+          manual_override: Boolean(byId(doc, "analyze-override")?.checked),
+        };
+        const result = await client.analyzeGame(state.activeLeagueId, payload);
+        dispatch({ type: "SET_ANALYSIS", payload: result });
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: "analyze_adv_game",
+        message: "Consultando cuotas y calculando probabilidades del partido...",
       }
-      const asOf = await ensureAsOfUtc();
-      const newsRaw = byId(doc, "analyze-news")?.value.trim() ?? "";
-      const payload = {
-        game_id: gameId,
-        as_of_utc: asOf,
-        include_alternates: Boolean(byId(doc, "analyze-alternates")?.checked),
-        news_text: newsRaw || null,
-        manual_override: Boolean(byId(doc, "analyze-override")?.checked),
-      };
-      const result = await client.analyzeGame(state.activeLeagueId, payload);
-      dispatch({ type: "SET_ANALYSIS", payload: result });
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+    );
   });
 
   byId(doc, "gemini-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runSafe(async () => {
-      const fileInput = byId(doc, "gemini-image");
-      const file = fileInput && fileInput.files && fileInput.files.length > 0 ? fileInput.files[0] : null;
-      const check = validateImageFile(file);
-      if (!check.ok) {
-        throw { errorCode: "invalid_image", message: check.reason };
+    void runSafe(
+      async () => {
+        const fileInput = byId(doc, "gemini-image");
+        const file = fileInput && fileInput.files && fileInput.files.length > 0 ? fileInput.files[0] : null;
+        const check = validateImageFile(file);
+        if (!check.ok) {
+          throw { errorCode: "invalid_image", message: check.reason };
+        }
+        const asOf = await ensureAsOfUtc();
+        const formData = new FormData();
+        formData.set("game_id", byId(doc, "gemini-game-id")?.value.trim() ?? "");
+        formData.set("home_team", byId(doc, "gemini-home")?.value.trim() ?? "");
+        formData.set("away_team", byId(doc, "gemini-away")?.value.trim() ?? "");
+        formData.set("tipoff_utc", byId(doc, "gemini-tipoff")?.value.trim() ?? "");
+        formData.set("as_of_utc", asOf);
+        formData.set("news_text", byId(doc, "gemini-news")?.value.trim() ?? "");
+        formData.set("math_passed", String(Boolean(byId(doc, "gemini-math-passed")?.checked)));
+        formData.set("manual_override", String(Boolean(byId(doc, "gemini-override")?.checked)));
+        const sigIdRaw = byId(doc, "gemini-signal-id")?.value.trim() ?? "";
+        if (sigIdRaw) {
+          formData.set("signal_id", sigIdRaw);
+        }
+        if (file) {
+          formData.set("image", file);
+        }
+        const result = await client.runManualGeminiAudit(state.activeLeagueId, formData);
+        dispatch({ type: "SET_MANUAL_AUDIT", payload: result });
+        await refreshSystem();
+      },
+      {
+        action: "run_gemini",
+        message: "Ejecutando auditoria cualitativa con Gemini...",
       }
-      const asOf = await ensureAsOfUtc();
-      const formData = new FormData();
-      formData.set("game_id", byId(doc, "gemini-game-id")?.value.trim() ?? "");
-      formData.set("home_team", byId(doc, "gemini-home")?.value.trim() ?? "");
-      formData.set("away_team", byId(doc, "gemini-away")?.value.trim() ?? "");
-      formData.set("tipoff_utc", byId(doc, "gemini-tipoff")?.value.trim() ?? "");
-      formData.set("as_of_utc", asOf);
-      formData.set("news_text", byId(doc, "gemini-news")?.value.trim() ?? "");
-      formData.set("math_passed", String(Boolean(byId(doc, "gemini-math-passed")?.checked)));
-      formData.set("manual_override", String(Boolean(byId(doc, "gemini-override")?.checked)));
-      const sigIdRaw = byId(doc, "gemini-signal-id")?.value.trim() ?? "";
-      if (sigIdRaw) {
-        formData.set("signal_id", sigIdRaw);
-      }
-      if (file) {
-        formData.set("image", file);
-      }
-      const result = await client.runManualGeminiAudit(state.activeLeagueId, formData);
-      dispatch({ type: "SET_MANUAL_AUDIT", payload: result });
-      await refreshSystem();
-    });
+    );
   });
 
   byId(doc, "history-filter-form")?.addEventListener("submit", (event) => {
@@ -769,35 +959,47 @@ export function initApp(doc = globalThis.document, win = globalThis.window, apiC
 
   byId(doc, "settle-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runSafe(async () => {
-      const sigId = Number(byId(doc, "settle-signal-id")?.value);
-      const homeScore = Number(byId(doc, "settle-home-score")?.value);
-      const awayScore = Number(byId(doc, "settle-away-score")?.value);
-      const settledAt = byId(doc, "settle-at-utc")?.value.trim() ?? "";
-      const settled = await client.settleSignal(state.activeLeagueId, sigId, {
-        home_score: homeScore,
-        away_score: awayScore,
-        settled_at_utc: settledAt,
-      });
-      dispatch({ type: "SET_SELECTED_SIGNAL", payload: settled });
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+    void runSafe(
+      async () => {
+        const sigId = Number(byId(doc, "settle-signal-id")?.value);
+        const homeScore = Number(byId(doc, "settle-home-score")?.value);
+        const awayScore = Number(byId(doc, "settle-away-score")?.value);
+        const settledAt = byId(doc, "settle-at-utc")?.value.trim() ?? "";
+        const settled = await client.settleSignal(state.activeLeagueId, sigId, {
+          home_score: homeScore,
+          away_score: awayScore,
+          settled_at_utc: settledAt,
+        });
+        dispatch({ type: "SET_SELECTED_SIGNAL", payload: settled });
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: "settle_signal",
+        message: "Liquidando senal y actualizando metricas...",
+      }
+    );
   });
 
   byId(doc, "calibration-review-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runSafe(async () => {
-      const asOf = await ensureAsOfUtc();
-      const payload = {
-        calibration_reviewed: Boolean(byId(doc, "review-approved")?.checked),
-        reviewer_note: byId(doc, "review-note")?.value.trim() ?? "",
-        reviewed_at_utc: byId(doc, "review-at-utc")?.value.trim() || asOf,
-      };
-      await client.recordCalibrationReview(state.activeLeagueId, payload);
-      await refreshSystem();
-      await refreshLeagueSlices();
-    });
+    void runSafe(
+      async () => {
+        const asOf = await ensureAsOfUtc();
+        const payload = {
+          calibration_reviewed: Boolean(byId(doc, "review-approved")?.checked),
+          reviewer_note: byId(doc, "review-note")?.value.trim() ?? "",
+          reviewed_at_utc: byId(doc, "review-at-utc")?.value.trim() || asOf,
+        };
+        await client.recordCalibrationReview(state.activeLeagueId, payload);
+        await refreshSystem();
+        await refreshLeagueSlices();
+      },
+      {
+        action: "submit_review",
+        message: "Registrando revision humana de calibracion...",
+      }
+    );
   });
 
   doc.addEventListener("click", (event) => {

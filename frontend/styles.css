@@ -1404,6 +1404,437 @@ summary:focus-visible {
   overflow-wrap: break-word;
 }
 
+/* --- Grouped game cards & pick sub-cards --- */
+
+.game-groups-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.game-group-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.game-group-approve {
+  border-top-color: var(--ok);
+}
+
+.game-group-review {
+  border-top-color: var(--warn);
+}
+
+.game-group-discard {
+  border-top-color: #64748b;
+  opacity: 0.94;
+}
+
+.game-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem 1rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.game-group-head-main {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.game-group-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.game-group-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.game-group-picks > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.game-group-picks > .pick-subcard:only-child {
+  grid-column: 1 / -1;
+}
+
+.pick-subcard {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem;
+  gap: 0.65rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pick-subcard.simple-card-approve {
+  border-left-color: var(--ok);
+}
+
+.pick-subcard.simple-card-review {
+  border-left-color: var(--warn);
+}
+
+.pick-subcard.simple-card-discard {
+  border-left-color: #64748b;
+}
+
+.pick-subcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.pick-subcard-head .simple-bet-box {
+  flex: 1 1 220px;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.pick-subcard-head .simple-verdict {
+  flex: 0 1 auto;
+}
+
+.pick-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.pick-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.pick-kpi-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+.pick-kpi-value {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.metric-pos {
+  color: #6ee7b7;
+}
+
+.metric-neg {
+  color: #fca5a5;
+}
+
+.metric-neutral {
+  color: var(--text);
+}
+
+.details-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.details-trigger:hover {
+  background: #202c3d;
+  border-color: var(--accent);
+}
+
+.details-trigger-subtle {
+  background: var(--bg);
+  font-size: 0.85rem;
+}
+
+.signal-details summary.details-trigger::before,
+.game-injuries-details summary.details-trigger::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 0.9em;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.signal-details[open] summary.details-trigger::before,
+.game-injuries-details[open] summary.details-trigger::before {
+  content: "▸";
+  transform: rotate(90deg);
+}
+
+.signal-details summary.details-trigger::-webkit-details-marker,
+.game-injuries-details summary.details-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.game-injuries-details {
+  border-top: 1px solid var(--border);
+  padding-top: 0.65rem;
+}
+
+/* --- Loading spinners, indeterminate progress bar & shimmer skeletons --- */
+
+@keyframes bve-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bve-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes bve-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes bve-fade-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+button.is-loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  cursor: progress;
+  opacity: 0.9;
+}
+
+.btn-spinner,
+.spinner {
+  display: inline-block;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-top-color: currentColor;
+  flex-shrink: 0;
+  animation: bve-spin 0.75s linear infinite;
+}
+
+.btn-spinner {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.spinner-sm {
+  width: 1rem;
+  height: 1rem;
+  border-color: rgba(147, 164, 188, 0.3);
+  border-top-color: var(--accent);
+}
+
+.loading-status-bar {
+  background: var(--surface-alt);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.85rem;
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
+  animation: bve-fade-slide-in 0.22s ease both;
+}
+
+.loading-status-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.progress-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.18);
+  overflow: hidden;
+}
+
+.progress-indeterminate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 30%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), #93c5fd, transparent);
+  animation: bve-indeterminate 1.25s ease-in-out infinite;
+}
+
+.skeleton-list {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.skeleton-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.8rem;
+}
+
+.skeleton-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.skeleton-title-wrap {
+  display: grid;
+  gap: 0.4rem;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.skeleton-subcard {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.skeleton-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.skeleton-line,
+.skeleton-pill,
+.skeleton-block {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #1b2533 25%, #2a3a52 50%, #1b2533 75%);
+  background-size: 200% 100%;
+  animation: bve-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line-lg {
+  height: 16px;
+  width: 62%;
+}
+
+.skeleton-line-md {
+  height: 14px;
+  width: 48%;
+}
+
+.skeleton-line-sm {
+  height: 11px;
+  width: 38%;
+}
+
+.skeleton-pill {
+  height: 24px;
+  width: 96px;
+  border-radius: 999px;
+}
+
+.skeleton-block {
+  height: 46px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.anim-card-in {
+  animation: bve-fade-slide-in 0.28s ease both;
+}
+
+.signal-details[open] > .details-body,
+.game-injuries-details[open] > .details-body,
+.discarded-group[open] > .game-groups-list {
+  animation: bve-fade-slide-in 0.22s ease both;
+}
+
 @media (max-width: 1024px) {
   .app-header {
     padding: 0.95rem 1.25rem;
@@ -1588,6 +2019,7 @@ summary:focus-visible {
   }
   .board-grid,
   .simple-cards-grid,
+  .game-group-picks,
   .injury-team-grid,
   .kpi-grid,
   .quota-grid,
@@ -1596,6 +2028,26 @@ summary:focus-visible {
   .kv-grid,
   .high-prob-controls {
     grid-template-columns: 1fr;
+  }
+  .game-group-card {
+    padding: 0.85rem;
+  }
+  .game-group-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .game-group-summary {
+    justify-content: flex-start;
+  }
+  .pick-subcard {
+    padding: 0.8rem;
+  }
+  .pick-subcard-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pick-subcard-head .simple-verdict {
+    text-align: left;
   }
   .mode-btn {
     font-size: 0.86rem;
@@ -1676,6 +2128,16 @@ summary:focus-visible {
   }
 }
 
+@media (max-width: 480px) {
+  .pick-kpi-strip,
+  .skeleton-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pick-kpi-odds {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 375px) {
   .view-tab {
     font-size: 0.84rem;
@@ -1684,7 +2146,36 @@ summary:focus-visible {
   .card {
     padding: 0.8rem;
   }
-  .simple-card {
+  .simple-card,
+  .game-group-card,
+  .pick-subcard {
     padding: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner,
+  .spinner,
+  .progress-indeterminate,
+  .skeleton-line,
+  .skeleton-pill,
+  .skeleton-block,
+  .loading-status-bar,
+  .anim-card-in,
+  .signal-details[open] > .details-body,
+  .game-injuries-details[open] > .details-body,
+  .discarded-group[open] > .game-groups-list {
+    animation: none !important;
+  }
+  .progress-indeterminate {
+    width: 100%;
+    transform: none;
+    background: var(--accent);
+    opacity: 0.7;
+  }
+  .details-trigger,
+  .signal-details summary.details-trigger::before,
+  .game-injuries-details summary.details-trigger::before {
+    transition: none !important;
   }
 }

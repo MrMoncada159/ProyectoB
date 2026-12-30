@@ -6,9 +6,12 @@ import {
   extractTechnicalDetails,
   formatFriendlyApiError,
   formatLineMovementSummary,
+  groupSignalsByGame,
+  renderAnalysisSkeletons,
   renderGlobalStatusBanner,
   renderGlossaryAccordion,
   renderHighProbQuotaNotice,
+  renderLoadingProgressBanner,
   renderScheduleFeedback,
   renderSimpleSignalCards,
   summarizeMatchupInjuries,
@@ -898,5 +901,161 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     assert.equal(hpCardHtml.includes("Calidad de margen (vig)"), true);
     assert.equal(hpCardHtml.includes("descartadas por vig 1"), true);
     assert.equal(hpCardHtml.includes("<script>"), false);
+  });
+
+  it("UX grouping & loading: groups multi-picks per game, sorts by verdict/EV/prob, and renders spinners/skeletons XSS-safe", () => {
+    assert.deepEqual(groupSignalsByGame(null), []);
+    assert.deepEqual(groupSignalsByGame([]), []);
+
+    const groups = groupSignalsByGame([
+      null,
+      {
+        signal_id: 30,
+        game_id: "g-a",
+        tipoff_utc: "2027-07-17T20:00:00.000000Z",
+        verdict: "REVISION_MANUAL",
+        ev_pct: 18.0,
+        model_prob: 0.72,
+      },
+      {
+        signal_id: 12,
+        game_id: "g-a",
+        tipoff_utc: "2027-07-17T20:00:00.000000Z",
+        verdict: "APROBAR",
+        ev_pct: 6.5,
+        model_prob: 0.68,
+      },
+      {
+        signal_id: 11,
+        game_id: "g-a",
+        tipoff_utc: "2027-07-17T20:00:00.000000Z",
+        verdict: "APROBAR",
+        ev_pct: 6.5,
+        model_prob: 0.71,
+      },
+      {
+        signal_id: 10,
+        game_id: "g-a",
+        tipoff_utc: "2027-07-17T20:00:00.000000Z",
+        verdict: "APROBAR",
+        ev_pct: 9.2,
+        model_prob: 0.65,
+      },
+      {
+        signal_id: 40,
+        game_id: "g-b",
+        tipoff_utc: "2027-07-17T18:00:00.000000Z",
+        verdict: "REVISION_MANUAL",
+        ev_pct: 4.0,
+        model_prob: 0.59,
+      },
+    ]);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].gameId, "g-a");
+    assert.equal(groups[1].gameId, "g-b");
+    assert.deepEqual(
+      groups[0].picks.map((p) => p.signal_id),
+      [10, 11, 12, 30]
+    );
+    assert.deepEqual(groups[0].counts, { APROBAR: 3, REVISION_MANUAL: 1, DESCARTAR: 0 });
+
+    const groupedHtml = renderSimpleSignalCards(
+      {
+        mode: "standard",
+        signals: [
+          {
+            signal_id: 101,
+            game_id: "g-multi",
+            tipoff_utc: "2027-07-17T20:00:00.000000Z",
+            market: "total",
+            selection: "over",
+            line: 215.5,
+            verdict: "REVISION_MANUAL",
+            bookmaker_key: "fanduel",
+            decimal_odds: 1.92,
+            model_prob: 0.62,
+            ev_pct: 16.5,
+            stake_pct: 0.0,
+            breakers: [],
+          },
+          {
+            signal_id: 102,
+            game_id: "g-multi",
+            tipoff_utc: "2027-07-17T20:00:00.000000Z",
+            market: "spread",
+            selection: "home",
+            line: -4.5,
+            verdict: "APROBAR",
+            bookmaker_key: "pinnacle",
+            decimal_odds: 1.95,
+            model_prob: 0.57,
+            ev_pct: 7.4,
+            recommended_stake_pct: 1.1,
+            stake_pct: 1.1,
+            breakers: [],
+          },
+        ],
+      },
+      {
+        gamesById: {
+          "g-multi": {
+            home_team_id: "BOS",
+            away_team_id: "LAL",
+            home_team_name: "Celtics",
+            away_team_name: "Lakers",
+          },
+        },
+        readinessStatus: "EN_PRUEBAS",
+        injuriesByTeamId: { BOS: { entries: [{ status: "out", player_name: "Star" }] } },
+        injuriesMeta: { source: "espn_live", is_stale: false, degraded: false },
+      }
+    );
+    assert.equal(groupedHtml.split("Celtics vs Lakers").length - 1, 1);
+    assert.equal(groupedHtml.split("Reporte oficial de lesiones (ESPN)").length - 1, 1);
+    assert.equal(groupedHtml.includes("2 jugadas"), true);
+    assert.equal(groupedHtml.includes("pick-kpi-strip"), true);
+    assert.equal(groupedHtml.includes("Cuota + Casa"), true);
+    assert.equal(groupedHtml.includes("1.950 · pinnacle"), true);
+    assert.equal(groupedHtml.includes("1.920 · fanduel"), true);
+    assert.equal(groupedHtml.includes("details-trigger"), true);
+    assert.equal(
+      groupedHtml.indexOf("1.950 · pinnacle") < groupedHtml.indexOf("1.920 · fanduel"),
+      true
+    );
+    assert.equal(groupedHtml.includes("metric-pos"), true);
+    assert.equal(groupedHtml.includes("<input"), false);
+
+    // Loading progress banner & skeletons
+    assert.equal(renderLoadingProgressBanner(null, "ignored"), "");
+    assert.equal(renderLoadingProgressBanner("   ", "ignored"), "");
+    const barDefault = renderLoadingProgressBanner("analyze_slate", "");
+    assert.equal(barDefault.includes("Procesando solicitud..."), true);
+    assert.equal(barDefault.includes("progress-indeterminate"), true);
+    const barXss = renderLoadingProgressBanner("analyze_slate", `Buscando ${XSS}`);
+    assert.equal(barXss.includes("spinner-sm"), true);
+    assert.equal(barXss.includes('aria-busy="true"'), true);
+    assert.equal(barXss.includes("<script>"), false);
+    assert.equal(barXss.includes("&lt;script&gt;"), true);
+
+    assert.equal((renderAnalysisSkeletons(0).match(/class="skeleton-card"/g) ?? []).length, 1);
+    assert.equal((renderAnalysisSkeletons(9).match(/class="skeleton-card"/g) ?? []).length, 4);
+    assert.equal((renderAnalysisSkeletons(2).match(/class="skeleton-card"/g) ?? []).length, 2);
+
+    const loadingCards = renderSimpleSignalCards(null, {
+      isLoading: true,
+      loadingMessage: `Calculando ${XSS}`,
+      skeletonCount: 3,
+    });
+    assert.equal(loadingCards.includes("loading-status-bar"), true);
+    assert.equal((loadingCards.match(/class="skeleton-card"/g) ?? []).length, 3);
+    assert.equal(loadingCards.includes("<script>"), false);
+
+    const skeletonsOnly = renderSimpleSignalCards(null, {
+      isLoading: true,
+      showProgressBar: false,
+      skeletonCount: 2,
+    });
+    assert.equal(skeletonsOnly.includes("loading-status-bar"), false);
+    assert.equal((skeletonsOnly.match(/class="skeleton-card"/g) ?? []).length, 2);
   });
 });
