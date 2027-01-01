@@ -65,11 +65,10 @@ def train_and_persist_league_model(
         ),
         key=lambda game: (game.tipoff_utc, game.game_id),
     )
-    builder = FeatureBuilder(
+    builder = FeatureBuilder.from_hyperparams(
         repository=stats_repo,
         league_config=league_config,
-        sos_ridge_alpha=hyperparams.sos_ridge_alpha,
-        recency_half_life_games=hyperparams.recency_half_life_games,
+        hyperparams=hyperparams,
     )
     samples: list[TrainingSample] = []
     for game in completed_games:

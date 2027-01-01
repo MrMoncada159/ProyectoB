@@ -738,3 +738,46 @@ La auditoría técnica y matemática realizada sobre `backend/odds/`, `backend/c
 
 #### Verificación
 Casos `E01–E14` y `T01–T07` de `specs/15-high-probability-alternate-lines.md`, los 13 checks del DoD (`node --test` `>= 80 %` L/R/F, `pytest` completo con los 10 umbrales de cobertura por ramas y `mypy --strict` sobre los 10 paquetes) e higiene estática (`len(py_files) == 3`, `len(fe_files) == 10`, CSP `'self'`, cero secretos).
+
+---
+
+## ADR-0020 — Modelo `v3` Causal Ajustado por Oponente, Guardias de Calidad por Liga y Matcher Determinista NCAAB
+
+- **Estado:** Aceptada (2026-12-31, junto con APROBADA SPEC 16)
+- **Fecha:** 2026-12-31
+- **Spec relacionada:** `specs/16-v3-opponent-adjusted-model-and-quality-gates.md`
+
+#### Contexto
+La auditoría empírica de solo lectura sobre `data/engine.db` (`2026-2027`, `0` llamadas API) y el snapshot en caché de `The Odds API` para `NCAAB` (`2026-12-31T03:11:23.957385Z`) revelaron cuatro cuellos de botella medibles:
+1. **Mejora real con `v3` causal en NBA (`330` partidos elegibles, `a_s=50`, `a_t=300`):** frente a `v2_plus_sos` (`sos=10`, `S_NLL=4.02910`, `S_CRPS=7.52739`, `T_NLL=4.34424`, `T_CRPS=10.36341`, `comb_NLL=8.37334`, `slp_all=1.10`), la variante `v3_luck_sos_cap22` (`sos=10`, `3P% luck=0.5`, `sos_margin_cap=22.0`, sin recortar `y_spread`) logró `S_NLL=4.02189` (`-0.00721`), `S_CRPS=7.47092` (`-0.05647`), `T_NLL=4.34299`, `T_CRPS=10.34923`, `comb_NLL=8.36489` y `slp_all=1.02` (`beats_v2=True`). Por el contrario, recortar `y_spread` a `±22` o activar `sigma_v3` sin compuerta empeoró NLL (`8.37414` y `8.38316`).
+2. **Mejora sustancial con `v3` causal en NCAAB (`371` partidos elegibles, `a_t=300`):** frente a `v2_plus_sos` (`sos=10`, `a_s=100`, `S_NLL=4.17391`, `S_CRPS=8.69087`, `T_NLL=4.31332`, `T_CRPS=9.97747`, `comb_NLL=8.48723`, `slp_all=1.16`), la variante `v3` (`sos=3.0`, `3P% luck=0.5`, `a_s=20.0`, `oos_slope_cal`, sin recortar `y_spread`) alcanzó `S_NLL=4.09272` (`-0.08119`), `S_CRPS=8.01544` (`-0.67543` pts), `T_NLL=4.31014`, `T_CRPS=9.94591`, `comb_NLL=8.40286` (`-0.08437`) y `slp_all=1.02` (`beats_v2=True`). Recortar `y_spread` a `±22` dañó gravemente NCAAB (`S_NLL=4.24970`, `slp_all=1.82`).
+3. **Descalibración de `NCAAB SPREAD` y exposición múltiple:** sobre `paper_trading_signals` (`n=49`), `NCAAB TOTAL` ya supera al mercado (`mod_LL=0.67831 < mkt_LL=0.69658`), pero `NCAAB SPREAD` falla (`mod_LL=0.81378` vs `mkt_LL=0.69186`, especialmente en `|line| <= 18`: `mod_LL=1.07016`). Además, se detectó un partido NBA con doble exposición `APROBAR` en el mismo encuentro (`espn_401910196`).
+4. **Cobertura insuficiente del matcher NCAAB:** sobre `52` eventos cacheados de `The Odds API`, el matcher actual solo emparejó `30/52` (`57.7 %`), dejando `22` sin emparejar (`0` ambiguos), de los cuales `21` existen en `data/engine.db` dentro de `±2 h` (recuperables hasta `51/52`, `98.1 %`, mediante expansión determinista de abreviaturas y alias explícitos sin *fuzzy matching*).
+
+#### Decisión
+1. **Winsorización opcional y separada (`Q1`):** soportar `sos_margin_cap` y `target_spread_winsor_cap` como parámetros opcionales en `ModelHyperparams` evaluados en ablación, sin imponer recorte de `y_spread` por defecto. Los residuos de `log_sigma` se evalúan siempre contra el margen real sin winsorizar (`INV-S16-04`).
+2. **Bloques `v3` modulares y puerta estricta `beats_v2` (`Q2`):** exponer `luck_sos`, `Four Factors + 3P luck feature`, `sigma_v3 + L2` (`sigma_reg_alpha`) y `oos_slope_calibration` (walk-forward interno causal con shrinkage Ridge hacia `1.0`, acotado en `[0.70, 1.80]`) como banderas independientes en `ModelHyperparams`. Promover únicamente el mejor subconjunto ganador que cumpla `beats_baseline and beats_v1 and beats_v2`, preservando serialización JSON y `artifact_sha256` bit-a-bit de modelos `v1`/`v2` existentes.
+3. **Compuertas de mercado y tope de spread en NCAAB (`Q3`):** configurar por defecto en `DEFAULT_LEAGUE_SANITY_POLICIES[LeagueId.NCAAB]`: `max_abs_spread = 18.0`, `blend_weight_total = 0.25`, `blend_weight_spread = 0.25`, `spread_gate_mode = MarketGateMode.REVIEW_ONLY` y `total_gate_mode = MarketGateMode.ACTIVE`, manteniendo `REVIEW_ONLY` en `SPREAD` (con `stake_pct = 0.0` y preservando `BLOCK -> DESCARTAR` de Gemini) hasta que `evaluate-blend` confirme que `v3` bate a `mkt_LL`.
+4. **`max_picks_per_game = 1` global entre modos (`Q4`):** fijar `max_picks_per_game = 1` señal `APROBAR` por partido y día UTC en las `3` ligas (`NBA`, `EUROLEAGUE`, `NCAAB`), compartiendo conteo entre Modo Estándar y Modo Alta Probabilidad y conservando la señal de mayor `ev_eff.ev_pct`.
+5. **Auditoría de cola alta y piso *sharp* en Spec 15 (`Q5`):** añadir `high_prob_ece` y `high_prob_brier` (`p_blend >= 0.65`, `7` bins de `5 %`) en `evaluate-blend`, y fijar `min_market_fair_prob = 0.63` por defecto en `HighProbPolicy` (con `discarded_low_market_prob` en el embudo y auditoría en `HighProbFilterAudit`).
+6. **Matcher determinista NCAAB y aviso temporal `> 4 h` en UI (`Q6`):** implementar `_normalize_ncaab_tokens` + alias explícitos exclusivamente para `LeagueId.NCAAB` en `backend/odds/matcher.py` (protegiendo nombres *Saint*, cero *fuzzy matching*, cero efecto en `NBA`/`EUROLEAGUE`, preservando `AMBIGUOUS_GAME_MATCH`), y añadir `computeHoursToTipoff(asOfUtc, tipoffUtc)` + `.early-tipoff-pill` cuando falten `> 4.0` h en `frontend/js/explainers.mjs` y `frontend/styles.css` (sin `Date.now()`, manteniendo exactamente `10` archivos en `frontend/` y CSP `'self'`).
+7. **Inmutabilidad estricta:** cero cambios en `backend/core_math/`, `backend/leagues/`, `backend/adapters/`, `backend/gemini/`, `backend/services/`, `backend/api/`, `backend/web/` (`len(py_files) == 3`), `configs/leagues/*.yaml`, `.env.example`, `pyproject.toml` ni en el esquema/triggers SQLite.
+
+#### Alternativas consideradas
+| Alternativa | Pros | Contras | Motivo de descarte |
+|---|---|---|---|
+| Forzar recorte `y_spread` a `±22` por defecto | Reduce influencia de outliers extremos en NBA | Daña gravemente NCAAB (`S_NLL` `+0.089`, `slp=1.82`) y también empeora ligeramente NBA | Las palizas universitarias contienen señal real; mejor mantenerlo opcional y separado de `sos_margin_cap` (`Q1`) |
+| Forzar `v3_all` sin ablación modular | Un solo perfil uniforme | En NBA `sigma_v3` y `v3_all` empeoran NLL (`8.38316` y `8.38986` vs `8.36489`) | La selección modular con puerta `beats_v2` solo promueve componentes que aportan ganancia real (`Q2`) |
+| Dejar `NCAAB SPREAD` en `ACTIVE` de inmediato | Permite emitir `APROBAR` sin esperar validación | `mod_LL=0.81378` vs `mkt_LL=0.69186` en muestra real (`|line|<=18`: `1.07016`) | `REVIEW_ONLY` permite seguir midiendo sin arriesgar capital simulado ni violar Constitución §2 (`Q3`) |
+| Usar *fuzzy matching* (Levenshtein/rapidfuzz) en `matcher.py` | Menos alias manuales | Riesgo de falsos positivos entre escuelas similares y nueva dependencia | Expansión determinista de tokens + alias explícitos recupera `51/52` (`98.1 %`) con `0` riesgo difuso (`Q6`) |
+| Reabrir Specs `01–06` o editar `configs/leagues/*.yaml` | Campos nativos en `SignalRecord` / YAML | Rompe congelamiento de specs cerradas y exige migración SQLite | Los campos opcionales en `raw_odds_json`, `matcher.py` y `FeatureBuilder.from_hyperparams` mantienen aislamiento total |
+
+#### Consecuencias
+- **Positivas:** mejora demostrada de NLL, CRPS y calibración de pendiente (`slp_all -> 1.02`) en NBA y NCAAB sin llamadas API nuevas, eliminación de exposición doble por partido entre modos, protección explícita sobre `NCAAB SPREAD` y líneas de paliza (`> 18.0`), trazabilidad de calibración en cola alta (`>= 0.65`), salto de emparejamiento NCAAB de `57.7 %` a `98.1 %`, aviso visual determinista `> 4 h` y preservación bit-a-bit de artefactos `v1`/`v2`.
+- **Negativas / costes:** el recalibrado OOS interno en `fit_projection_model` añade trabajo CPU adicional durante el entrenamiento (offline); `max_picks_per_game = 1` y `NCAAB SPREAD REVIEW_ONLY` reducen el volumen de señales `APROBAR` diarias en favor de calidad y control de riesgo; los alias institucionales nuevos de NCAAB deberán añadirse explícitamente si aparecen escuelas no vistas.
+
+#### Impacto en la Constitución
+- Artículos afectados: §0, §1, §2, §3, §4. ¿Requiere enmienda? No.
+
+#### Verificación
+Casos `E01–E16` y `T01–T06` de `specs/16-v3-opponent-adjusted-model-and-quality-gates.md`, los `13` checks del DoD (`node --test` `>= 80 %` L/R/F, `pytest` completo con los `10` umbrales de cobertura por ramas — `modeling >= 90 %`, `pipeline >= 90 %`, `odds >= 85 %`, `web >= 85 %` — y `mypy --strict` sobre los `10` paquetes), higiene estática (`len(py_files) == 3`, `len(fe_files) == 10`, CSP `'self'`, cero secretos) y verificación offline de `ablate-model --include-v3` sobre `data/engine.db` (`0` llamadas API).

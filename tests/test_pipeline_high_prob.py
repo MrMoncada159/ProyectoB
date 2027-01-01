@@ -1682,6 +1682,7 @@ def test_t05_branch_coverage_and_multi_league(tmp_path: Path) -> None:
     open_sanity = DEFAULT_LEAGUE_SANITY_POLICIES[LeagueId.NBA].model_copy(
         update={
             "max_game_exposure_fraction": 0.02,
+            "max_picks_per_game": 2,
             "block_duplicate_approved_side_same_day": False,
         }
     )

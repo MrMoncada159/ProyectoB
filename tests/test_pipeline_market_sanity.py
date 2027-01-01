@@ -662,7 +662,9 @@ def test_t02_t03_dedup_ranking_cap_duplicate_and_missing_data(tmp_path: Path) ->
         paper_repo=paper_c,
         gemini_client=gemini_c,  # type: ignore[arg-type]
         injuries_provider=_FreshInjuriesProvider(),
-        sanity_policies={LeagueId.NBA: policy},
+        sanity_policies={
+            LeagueId.NBA: policy.model_copy(update={"max_picks_per_game": 2})
+        },
         clock_fn=lambda: fit_cutoff,
     )
     res_c = orch_c.analyze_game(

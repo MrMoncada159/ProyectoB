@@ -320,6 +320,8 @@ class AblationVariantResult(BaseModel):
     spread_oos_mu_std: float | None = Field(default=None, ge=0.0)
     spread_oos_max_abs_mu: float | None = Field(default=None, ge=0.0)
     spread_calibration_slope: float | None = None
+    spread_calibration_slope_all: float | None = None
+    beats_v2: bool = False
 
     @model_validator(mode="after")
     def _validate_combined(self) -> Self:
@@ -376,9 +378,11 @@ class AblationReport(BaseModel):
     evaluation_as_of_utc: UtcDatetime
     walk_forward_config: WalkForwardConfig
     baseline_variant: str = "v1_baseline_model"
-    variants: tuple[AblationVariantResult, ...] = Field(min_length=6)
+    v2_control_variant: str = "v2_plus_sos"
+    variants: tuple[AblationVariantResult, ...] = Field(min_length=2)
     best_candidate_variant: str | None = None
     promotion: PromotionDecision
+    warnings: tuple[str, ...] = ()
 
 
 class SignalSettlementItem(BaseModel):
@@ -559,6 +563,14 @@ class BlendSpace(StrEnum):
     LOG_ODDS = "log_odds"
 
 
+class MarketGateMode(StrEnum):
+    """Per-market authorization gate controlled by league calibration quality."""
+
+    ACTIVE = "active"
+    REVIEW_ONLY = "review_only"
+    BLOCKED = "blocked"
+
+
 class PerGameCapStatus(StrEnum):
     """Outcome of per-game exposure budgeting and duplicate-side protection."""
 
@@ -566,6 +578,8 @@ class PerGameCapStatus(StrEnum):
     CAPPED = "capped"
     EXHAUSTED = "exhausted"
     DUPLICATE_SIDE_BLOCKED = "duplicate_side_blocked"
+    SPREAD_CAP_EXCEEDED = "spread_cap_exceeded"
+    GAME_PICK_LIMIT_REACHED = "game_pick_limit_reached"
     NOT_APPLICABLE = "not_applicable"
 
 
@@ -582,6 +596,10 @@ class LeagueSanityPolicy(BaseModel):
     blend_space: BlendSpace = BlendSpace.LINEAR
     dedup_group_by_alternate: bool = True
     block_duplicate_approved_side_same_day: bool = True
+    max_abs_spread: float | None = Field(default=None, gt=0.0, le=60.0)
+    max_picks_per_game: int = Field(default=1, ge=1, le=4)
+    spread_gate_mode: MarketGateMode = MarketGateMode.ACTIVE
+    total_gate_mode: MarketGateMode = MarketGateMode.ACTIVE
 
     def blend_weight_for_market(self, market: MarketType) -> float:
         """Return blending weight configured for SPREAD or TOTAL."""
@@ -589,6 +607,14 @@ class LeagueSanityPolicy(BaseModel):
             self.blend_weight_spread
             if market is MarketType.SPREAD
             else self.blend_weight_total
+        )
+
+    def market_gate_mode_for(self, market: MarketType) -> MarketGateMode:
+        """Return authorization gate mode configured for SPREAD or TOTAL."""
+        return (
+            self.spread_gate_mode
+            if market is MarketType.SPREAD
+            else self.total_gate_mode
         )
 
 
@@ -602,6 +628,10 @@ DEFAULT_LEAGUE_SANITY_POLICIES: Mapping[LeagueId, LeagueSanityPolicy] = (
                 blend_weight_spread=0.25,
                 blend_weight_total=0.35,
                 blend_space=BlendSpace.LINEAR,
+                max_abs_spread=None,
+                max_picks_per_game=1,
+                spread_gate_mode=MarketGateMode.ACTIVE,
+                total_gate_mode=MarketGateMode.ACTIVE,
             ),
             LeagueId.EUROLEAGUE: LeagueSanityPolicy(
                 league_id=LeagueId.EUROLEAGUE,
@@ -610,14 +640,22 @@ DEFAULT_LEAGUE_SANITY_POLICIES: Mapping[LeagueId, LeagueSanityPolicy] = (
                 blend_weight_spread=0.25,
                 blend_weight_total=0.35,
                 blend_space=BlendSpace.LINEAR,
+                max_abs_spread=None,
+                max_picks_per_game=1,
+                spread_gate_mode=MarketGateMode.ACTIVE,
+                total_gate_mode=MarketGateMode.ACTIVE,
             ),
             LeagueId.NCAAB: LeagueSanityPolicy(
                 league_id=LeagueId.NCAAB,
                 max_game_exposure_fraction=0.015,
                 max_sane_ev_pct=15.0,
                 blend_weight_spread=0.25,
-                blend_weight_total=0.35,
+                blend_weight_total=0.25,
                 blend_space=BlendSpace.LINEAR,
+                max_abs_spread=18.0,
+                max_picks_per_game=1,
+                spread_gate_mode=MarketGateMode.REVIEW_ONLY,
+                total_gate_mode=MarketGateMode.ACTIVE,
             ),
         }
     )
@@ -642,6 +680,11 @@ class SanityGuardAudit(BaseModel):
     max_game_exposure_pct: float = Field(gt=0.0, le=2.0)
     game_exposure_before_pct: float = Field(ge=0.0, le=6.0)
     dedup_collapsed_count: int = Field(ge=0)
+    max_abs_spread: float | None = Field(default=None, gt=0.0, le=60.0)
+    spread_cap_triggered: bool = False
+    market_gate_mode: MarketGateMode = MarketGateMode.ACTIVE
+    market_gate_triggered: bool = False
+    max_picks_per_game: int = Field(default=1, ge=1, le=4)
 
 
 class BlendWeightMetrics(BaseModel):
@@ -658,6 +701,10 @@ class BlendWeightMetrics(BaseModel):
     max_ev_pct: float | None = None
     count_ev_gte_min: int = Field(ge=0)
     count_ev_gt_max_sane: int = Field(ge=0)
+    high_prob_threshold: float = Field(default=0.65, ge=0.50, le=0.95)
+    high_prob_count: int = Field(default=0, ge=0)
+    high_prob_ece: float | None = Field(default=None, ge=0.0, le=1.0)
+    high_prob_brier: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class MarketBlendSummary(BaseModel):
@@ -735,6 +782,7 @@ class HighProbPolicy(BaseModel):
 
     league_id: LeagueId
     min_blended_prob: float = Field(default=0.67, ge=0.55, le=0.95)
+    min_market_fair_prob: float = Field(default=0.63, ge=0.50, le=0.90)
     min_ev_pct_override: float | None = Field(default=None, gt=0.0, le=50.0)
     max_alt_overround: float = Field(default=1.08, gt=1.0, le=1.20)
     min_consensus_books_without_sharp: int = Field(default=2, ge=1, le=5)
@@ -778,6 +826,7 @@ class HighProbFilterAudit(BaseModel):
     reference_margin_pct: float = Field(ge=0.0, le=50.0)
     kept_books_count: int = Field(ge=1)
     discarded_high_vig_books_count: int = Field(ge=0)
+    min_market_fair_prob: float | None = Field(default=None, ge=0.50, le=0.90)
 
 
 class HighProbQuotaSummary(BaseModel):
@@ -801,6 +850,7 @@ class HighProbQuotaSummary(BaseModel):
     discarded_high_vig: int = Field(ge=0)
     discarded_no_sharp_consensus: int = Field(ge=0)
     discarded_low_prob: int = Field(ge=0)
+    discarded_low_market_prob: int = Field(default=0, ge=0)
     discarded_low_ev: int = Field(ge=0)
     qualifying_persisted: int = Field(ge=0)
 
@@ -922,6 +972,7 @@ __all__ = [
     "LeagueSanityPolicy",
     "LineMovementDirection",
     "MarketBlendSummary",
+    "MarketGateMode",
     "PerGameCapStatus",
     "PersistedModelArtifact",
     "PipelineStatusReport",

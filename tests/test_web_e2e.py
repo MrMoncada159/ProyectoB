@@ -613,3 +613,11 @@ def test_t08_static_hygiene_backend_web_and_frontend() -> None:
         assert verb_re.search(text) is None, f"Forbidden HTTP verb in {path}"
         if path.suffix == ".html":
             assert inline_script_re.search(text) is None, f"Inline script in {path}"
+
+    # Spec 16 T06 / INV-S16-11 & INV-S16-12: zero Date.now() in explainers.mjs and early-tipoff style present
+    explainers_text = (FRONTEND_DIR / "js" / "explainers.mjs").read_text(encoding="utf-8")
+    assert "Date.now" not in explainers_text
+    assert "computeHoursToTipoff" in explainers_text
+    assert "early-tipoff-pill" in explainers_text
+    styles_text = (FRONTEND_DIR / "styles.css").read_text(encoding="utf-8")
+    assert ".early-tipoff-pill" in styles_text

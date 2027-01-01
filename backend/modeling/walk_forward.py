@@ -72,6 +72,8 @@ def build_walk_forward_samples(
     evaluation_as_of_utc: datetime,
     sos_ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
     recency_half_life_games: float = DEFAULT_RECENCY_HALF_LIFE_GAMES,
+    sos_margin_cap: float | None = None,
+    three_pt_luck_weight: float = 0.0,
 ) -> tuple[int, int, list[TrainingSample]]:
     """Build strictly causal season-to-date eligible TrainingSample rows once."""
     validated_eval = validate_as_of_utc(evaluation_as_of_utc)
@@ -88,6 +90,8 @@ def build_walk_forward_samples(
         league_config=league_config,
         sos_ridge_alpha=sos_ridge_alpha,
         recency_half_life_games=recency_half_life_games,
+        sos_margin_cap=sos_margin_cap,
+        three_pt_luck_weight=three_pt_luck_weight,
     )
     eligible: list[TrainingSample] = []
     n_skipped = 0
@@ -345,6 +349,8 @@ def run_walk_forward(
         evaluation_as_of_utc=evaluation_as_of_utc,
         sos_ridge_alpha=hyperparams.sos_ridge_alpha,
         recency_half_life_games=hyperparams.recency_half_life_games,
+        sos_margin_cap=hyperparams.sos_margin_cap,
+        three_pt_luck_weight=hyperparams.three_pt_luck_weight,
     )
     return evaluate_walk_forward_samples(
         league_config=league_config,

@@ -319,11 +319,38 @@ export function translateBetHuman({
   };
 }
 
+/**
+ * Compute non-negative decimal hours from an explicit asOfUtc reference to tipoffUtc.
+ * Pure and deterministic: never reads the browser or system clock (Spec 16 §7).
+ */
+export function computeHoursToTipoff(asOfUtc, tipoffUtc) {
+  if (
+    typeof asOfUtc !== "string" ||
+    !asOfUtc.trim() ||
+    typeof tipoffUtc !== "string" ||
+    !tipoffUtc.trim()
+  ) {
+    return null;
+  }
+  const asOfMs = Date.parse(asOfUtc.trim());
+  const tipoffMs = Date.parse(tipoffUtc.trim());
+  if (!Number.isFinite(asOfMs) || !Number.isFinite(tipoffMs)) {
+    return null;
+  }
+  const diffMs = tipoffMs - asOfMs;
+  if (diffMs < 0) {
+    return null;
+  }
+  return diffMs / 3600000;
+}
+
 const PER_GAME_CAP_LABELS = Object.freeze({
   within_cap: "Dentro del tope",
   capped: "Recortado al tope",
   exhausted: "Tope por partido agotado",
   duplicate_side_blocked: "Lado duplicado bloqueado",
+  spread_cap_exceeded: "Spread sobre el tope maximo",
+  game_pick_limit_reached: "Limite de jugadas por partido alcanzado",
   not_applicable: "No aplica",
 });
 
@@ -357,11 +384,19 @@ function parseSanityGuard(rawOddsValue) {
       isFiniteNum(sg.dedup_collapsed_count) && sg.dedup_collapsed_count >= 0
         ? Math.trunc(sg.dedup_collapsed_count)
         : 0,
+    maxAbsSpread: isFiniteNum(sg.max_abs_spread) ? sg.max_abs_spread : null,
+    spreadCapTriggered: sg.spread_cap_triggered === true,
+    marketGateMode: typeof sg.market_gate_mode === "string" ? sg.market_gate_mode : null,
+    marketGateTriggered: sg.market_gate_triggered === true,
+    maxPicksPerGame:
+      isFiniteNum(sg.max_picks_per_game) && sg.max_picks_per_game >= 1
+        ? Math.trunc(sg.max_picks_per_game)
+        : null,
   };
 }
 
 /**
- * Return one deterministic plain-Spanish reason sentence ordered by priority (Spec 09 §5.2.4, Spec 14 §7).
+ * Return one deterministic plain-Spanish reason sentence ordered by priority (Spec 09 §5.2.4, Spec 14 §7, Spec 16 §7).
  */
 export function summarizeSignalReason(signal) {
   if (!signal || typeof signal !== "object") {
@@ -388,6 +423,18 @@ export function summarizeSignalReason(signal) {
   }
   const rawOddsParsed = parseJsonSafe(signal.raw_odds_json);
   const sanityGuard = rawOddsParsed.ok ? parseSanityGuard(rawOddsParsed.value) : null;
+  if (
+    sanityGuard?.perGameCapStatus === "spread_cap_exceeded" ||
+    sanityGuard?.spreadCapTriggered === true
+  ) {
+    return "El handicap excede el tope maximo permitido para esta liga (se evitan lineas de paliza).";
+  }
+  if (
+    sanityGuard?.marketGateTriggered === true &&
+    sanityGuard?.marketGateMode === "blocked"
+  ) {
+    return "Este mercado esta bloqueado temporalmente para esta liga hasta validar ventaja frente al mercado.";
+  }
   if (sanityGuard?.evSanityRailTriggered === true) {
     return "Discrepancia extrema frente al mercado sharp (EV% sobre el techo de cordura); posible informacion de plantel/bajas no reflejada en el modelo.";
   }
@@ -397,8 +444,17 @@ export function summarizeSignalReason(signal) {
   if (sanityGuard?.perGameCapStatus === "exhausted") {
     return "Se alcanzo el tope maximo de exposicion por partido para este encuentro hoy.";
   }
+  if (sanityGuard?.perGameCapStatus === "game_pick_limit_reached") {
+    return "Ya se alcanzo el limite maximo de jugadas aprobadas por partido hoy.";
+  }
   if (breakers.includes("daily_exposure_exhausted")) {
     return "Se alcanzo el tope maximo diario de exposicion (6%) para esta liga.";
+  }
+  if (
+    sanityGuard?.marketGateTriggered === true &&
+    sanityGuard?.marketGateMode === "review_only"
+  ) {
+    return "Mercado en modo revision hasta superar Log-Loss del mercado.";
   }
   if (flag === "caution") {
     return "La revision cualitativa (Gemini) pide cautela; revisa lesiones o contexto antes de decidir.";
@@ -450,6 +506,9 @@ function parseHighProbFilter(rawOddsValue) {
   return {
     mode: typeof hp.mode === "string" ? hp.mode : null,
     minBlendedProb: isFiniteNum(hp.min_blended_prob) ? hp.min_blended_prob : null,
+    minMarketFairProb: isFiniteNum(hp.min_market_fair_prob)
+      ? hp.min_market_fair_prob
+      : null,
     minEvPctApplied: isFiniteNum(hp.min_ev_pct_applied) ? hp.min_ev_pct_applied : null,
     maxAltOverround: isFiniteNum(hp.max_alt_overround) ? hp.max_alt_overround : null,
     referenceOverround: isFiniteNum(hp.reference_overround) ? hp.reference_overround : null,
@@ -995,7 +1054,7 @@ function renderPickSubCard(signal, sharedContext, options) {
   const highProbFilterRowsHtml = hp
     ? [
         `<dt>Filtro Alta Probabilidad<span class="help-line">Doble puerta: probabilidad calibrada y EV minimo exigido.</span></dt>`,
-        `<dd>Prob. &gt;= ${escapeHtml(formatPercent(hp.minBlendedProb, 0))} · EV &gt;= ${escapeHtml(formatRawPercent(hp.minEvPctApplied, 1))} · Modo <code>${escapeHtml(hp.mode ?? "high_prob_alternates")}</code></dd>`,
+        `<dd>Prob. &gt;= ${escapeHtml(formatPercent(hp.minBlendedProb, 0))}${hp.minMarketFairProb !== null ? ` · Sharp &gt;= ${escapeHtml(formatPercent(hp.minMarketFairProb, 0))}` : ""} · EV &gt;= ${escapeHtml(formatRawPercent(hp.minEvPctApplied, 1))} · Modo <code>${escapeHtml(hp.mode ?? "high_prob_alternates")}</code></dd>`,
         `<dt>Calidad de margen (vig)<span class="help-line">Descarta casas con margen abusivo antes de combinar probabilidades.</span></dt>`,
         `<dd>Vig ref. ${escapeHtml(formatRawPercent(hp.referenceMarginPct, 2))} (overround ${escapeHtml(formatNumber(hp.referenceOverround, 4))} / tope ${escapeHtml(formatNumber(hp.maxAltOverround, 2))}) · Casas validas ${escapeHtml(String(hp.keptBooksCount))} · descartadas por vig ${escapeHtml(String(hp.discardedHighVigBooksCount))}</dd>`,
       ].join("")
@@ -1011,7 +1070,7 @@ function renderPickSubCard(signal, sharedContext, options) {
           sg.perGameCapStatus && Object.hasOwn(PER_GAME_CAP_LABELS, sg.perGameCapStatus)
             ? PER_GAME_CAP_LABELS[sg.perGameCapStatus]
             : (sg.perGameCapStatus ?? "—")
-        )} · Tope ${escapeHtml(formatRawPercent(sg.maxGameExposurePct, 2))} · ${escapeHtml(String(sg.dedupCollapsedCount))} duplicadas colapsadas</dd>`,
+        )} · Tope ${escapeHtml(formatRawPercent(sg.maxGameExposurePct, 2))} · ${escapeHtml(String(sg.dedupCollapsedCount))} duplicadas colapsadas${sg.maxAbsSpread !== null ? ` · Tope spread ±${escapeHtml(formatNumber(sg.maxAbsSpread, 1))}` : ""}${sg.maxPicksPerGame !== null ? ` · Max ${escapeHtml(String(sg.maxPicksPerGame))} pick/partido` : ""}${sg.marketGateMode && sg.marketGateMode !== "active" ? ` · Compuerta <code>${escapeHtml(sg.marketGateMode)}</code>` : ""}</dd>`,
       ].join("")
     : "";
 
@@ -1078,7 +1137,7 @@ function renderPickSubCard(signal, sharedContext, options) {
   ].join("");
 }
 
-function renderGameGroupCard(group, options, isHighProbMode = false) {
+function renderGameGroupCard(group, options, isHighProbMode = false, analysisAsOfUtc = null) {
   const gamesById =
     options && options.gamesById && typeof options.gamesById === "object"
       ? options.gamesById
@@ -1152,6 +1211,16 @@ function renderGameGroupCard(group, options, isHighProbMode = false) {
     summaryPills.push(`<span class="badge badge-discard">${group.counts.DESCARTAR} DESCARTAR</span>`);
   }
 
+  const refAsOf =
+    typeof analysisAsOfUtc === "string" && analysisAsOfUtc.trim()
+      ? analysisAsOfUtc.trim()
+      : (typeof group.picks[0]?.as_of_utc === "string" ? group.picks[0].as_of_utc : null);
+  const hoursToTipoff = computeHoursToTipoff(refAsOf, group.tipoffUtc);
+  const earlyTipoffHtml =
+    hoursToTipoff !== null && hoursToTipoff > 4.0
+      ? `<div class="early-tipoff-row"><span class="early-tipoff-pill">${escapeHtml(`Faltan ${hoursToTipoff.toFixed(1)}h para el salto inicial — alineaciones y lesiones aun pueden cambiar`)}</span></div>`
+      : "";
+
   const injuryBadgeHtml = injurySummary.available
     ? `<div class="injury-badge-row"><span class="injury-pill injury-pill-${escapeHtml(injurySummary.badgeTone)}">${escapeHtml(injurySummary.badgeText)}</span></div>`
     : "";
@@ -1178,6 +1247,7 @@ function renderGameGroupCard(group, options, isHighProbMode = false) {
     `<div class="simple-matchup">${matchupHeader}</div>`,
     `<div class="simple-meta"><code>${escapeHtml(group.gameId)}</code> · ${escapeHtml(tipoffMeta)} · <span class="chip">${escapeHtml(pickCountLabel)}</span>${highProbBadge}${simBadge}</div>`,
     injuryBadgeHtml,
+    earlyTipoffHtml,
     `</div>`,
     `<div class="game-group-summary">${summaryPills.join(" ")}</div>`,
     `</header>`,
@@ -1268,6 +1338,9 @@ function renderHighProbFunnel(summary) {
     `Evaluadas: ${summary.candidates_evaluated ?? 0}`,
     `Descartadas por vig: ${summary.discarded_high_vig ?? 0}`,
     `Sin sharp/consenso: ${summary.discarded_no_sharp_consensus ?? 0}`,
+    ...(isFiniteNum(summary.discarded_low_market_prob)
+      ? [`Piso sharp insuficiente: ${Math.trunc(summary.discarded_low_market_prob)}`]
+      : []),
     `Prob. insuficiente: ${summary.discarded_low_prob ?? 0}`,
     `EV insuficiente: ${summary.discarded_low_ev ?? 0}`,
     `Calificadas: ${summary.qualifying_persisted ?? 0}`,
@@ -1363,11 +1436,13 @@ export function renderSimpleSignalCards(analysis, options = {}) {
   const primaryGroups = groupSignalsByGame([...approved, ...review]);
   const discardedGroups = groupSignalsByGame(discarded);
 
+  const analysisAsOfUtc =
+    typeof analysis.as_of_utc === "string" ? analysis.as_of_utc : null;
   const primaryCards = primaryGroups
-    .map((group) => renderGameGroupCard(group, options, isHighProbMode))
+    .map((group) => renderGameGroupCard(group, options, isHighProbMode, analysisAsOfUtc))
     .join("");
   const discardedCards = discardedGroups
-    .map((group) => renderGameGroupCard(group, options, isHighProbMode))
+    .map((group) => renderGameGroupCard(group, options, isHighProbMode, analysisAsOfUtc))
     .join("");
 
   const totalGames = groupSignalsByGame(signals).length;

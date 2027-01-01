@@ -72,6 +72,7 @@ from backend.pipeline.contracts import (
     HighProbQuotaSummary,
     LeagueInjuriesSnapshot,
     LeagueSanityPolicy,
+    MarketGateMode,
     PerGameCapStatus,
     SanityGuardAudit,
     normalize_odds_regions,
@@ -525,9 +526,10 @@ def _query_cross_mode_game_exposure(
     game_id: str,
     usage_date_utc: str,
     cutoff: datetime,
-) -> tuple[float, set[tuple[MarketType, Selection]]]:
+) -> tuple[float, set[tuple[MarketType, Selection]], int]:
     used_pct = 0.0
     approved_sides: set[tuple[MarketType, Selection]] = set()
+    approved_count = 0
     offset = 0
     while True:
         page = paper_repo.list_signals(
@@ -541,11 +543,12 @@ def _query_cross_mode_game_exposure(
         for sig in page:
             if sig.usage_date_utc == usage_date_utc:
                 used_pct += sig.stake_pct
+                approved_count += 1
                 approved_sides.add((sig.market, sig.selection))
         if len(page) < _PAGE_LIMIT:
             break
         offset += _PAGE_LIMIT
-    return used_pct / 100.0, approved_sides
+    return used_pct / 100.0, approved_sides, approved_count
 
 
 def _deduplicate_high_prob_candidates(
@@ -734,7 +737,11 @@ def analyze_high_prob_alternates(
                 warnings.append(active_redactor.sanitize(item)[:_MAX_WARNING_LEN])
 
     sharp_priority = _sharp_priority_map(sharp_bookmakers)
-    feature_builder = FeatureBuilder(repository=stats_repo, league_config=league_config)
+    feature_builder = FeatureBuilder.from_hyperparams(
+        repository=stats_repo,
+        league_config=league_config,
+        hyperparams=fitted_model.hyperparams,
+    )
     game_results: list[GameAnalysisResult] = []
 
     events_served_from_cache = 0
@@ -744,6 +751,7 @@ def analyze_high_prob_alternates(
     discarded_high_vig = 0
     discarded_no_sharp_consensus = 0
     discarded_low_prob = 0
+    discarded_low_market_prob = 0
     discarded_low_ev = 0
     qualifying_persisted = 0
     approved_signals_total = 0
@@ -940,6 +948,9 @@ def analyze_high_prob_alternates(
                 if q_eff < active_policy.min_blended_prob:
                     discarded_low_prob += 1
                     continue
+                if market_fair_prob < active_policy.min_market_fair_prob:
+                    discarded_low_market_prob += 1
+                    continue
                 if ev_eff.ev_pct < min_ev_applied:
                     discarded_low_ev += 1
                     continue
@@ -974,12 +985,14 @@ def analyze_high_prob_alternates(
                 f"y EV >= {min_ev_applied:.1f}% para {game.game_id}."
             )
 
-        game_exposure_used, approved_sides_today = _query_cross_mode_game_exposure(
-            paper_repo=paper_repo,
-            league_id=league_id,
-            game_id=game.game_id,
-            usage_date_utc=usage_date,
-            cutoff=cutoff,
+        game_exposure_used, approved_sides_today, approved_count_today = (
+            _query_cross_mode_game_exposure(
+                paper_repo=paper_repo,
+                league_id=league_id,
+                game_id=game.game_id,
+                usage_date_utc=usage_date,
+                cutoff=cutoff,
+            )
         )
         cap_game = min(
             active_sanity.max_game_exposure_fraction,
@@ -993,13 +1006,42 @@ def analyze_high_prob_alternates(
             remaining_game = max(0.0, cap_game - game_exposure_used)
             audit_result: GeminiAuditResult | None = None
             ev_sanity_triggered = False
+            gate_mode = active_sanity.market_gate_mode_for(cand.consensus.market)
+            spread_cap_triggered = (
+                cand.consensus.market is MarketType.SPREAD
+                and active_sanity.max_abs_spread is not None
+                and abs(cand.selection_line) > active_sanity.max_abs_spread
+            )
+            market_gate_triggered = False
 
-            if (
+            if spread_cap_triggered:
+                cap_status = PerGameCapStatus.SPREAD_CAP_EXCEEDED
+                breakers: tuple[CircuitBreaker, ...] = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                game_warnings.append(
+                    f"spread_cap: |linea|={abs(cand.selection_line):.2f} supera "
+                    f"max_abs_spread={active_sanity.max_abs_spread:.2f} en {game.game_id}; "
+                    "oferta descartada."
+                )
+            elif gate_mode is MarketGateMode.BLOCKED:
+                market_gate_triggered = True
+                cap_status = PerGameCapStatus.NOT_APPLICABLE
+                breakers = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                game_warnings.append(
+                    f"market_gate: Mercado {cand.consensus.market.value} bloqueado "
+                    f"para {league_id.value} hasta superar Log-Loss del mercado."
+                )
+            elif (
                 active_sanity.block_duplicate_approved_side_same_day
                 and cand.group_key in approved_sides_today
             ):
                 cap_status = PerGameCapStatus.DUPLICATE_SIDE_BLOCKED
-                breakers: tuple[CircuitBreaker, ...] = ()
+                breakers = ()
                 verdict = SignalVerdict.DESCARTAR
                 recommended_stake_pct = 0.0
                 effective_stake_pct = 0.0
@@ -1017,6 +1059,16 @@ def analyze_high_prob_alternates(
                 game_warnings.append(
                     f"per_game_cap: Exposicion maxima por partido ({cap_game * 100.0:.2f}%) "
                     f"agotada para {game.game_id}; oferta descartada."
+                )
+            elif approved_count_today >= active_sanity.max_picks_per_game:
+                cap_status = PerGameCapStatus.GAME_PICK_LIMIT_REACHED
+                breakers = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                game_warnings.append(
+                    f"per_game_cap: Se alcanzo el limite de {active_sanity.max_picks_per_game} "
+                    f"pick(s) APROBAR hoy para {game.game_id}; oferta descartada."
                 )
             else:
                 drawdown = paper_repo.get_current_drawdown_fraction(
@@ -1104,6 +1156,16 @@ def analyze_high_prob_alternates(
                     )
                 else:
                     verdict = base_verdict
+                if gate_mode is MarketGateMode.REVIEW_ONLY and math_passed:
+                    market_gate_triggered = True
+                    game_warnings.append(
+                        "Mercado en modo revision hasta superar Log-Loss del mercado."
+                    )
+                    verdict = (
+                        SignalVerdict.DESCARTAR
+                        if verdict is SignalVerdict.DESCARTAR
+                        else SignalVerdict.REVISION_MANUAL
+                    )
                 breakers = decision.breakers
                 recommended_stake_pct = decision.stake_pct
                 effective_stake_pct = (
@@ -1124,6 +1186,11 @@ def analyze_high_prob_alternates(
                 max_game_exposure_pct=cap_game * 100.0,
                 game_exposure_before_pct=game_exposure_before_pct,
                 dedup_collapsed_count=collapsed_count,
+                max_abs_spread=active_sanity.max_abs_spread,
+                spread_cap_triggered=spread_cap_triggered,
+                market_gate_mode=gate_mode,
+                market_gate_triggered=market_gate_triggered,
+                max_picks_per_game=active_sanity.max_picks_per_game,
             )
             hp_audit = HighProbFilterAudit(
                 mode=AnalysisMode.HIGH_PROB_ALTERNATES,
@@ -1134,6 +1201,7 @@ def analyze_high_prob_alternates(
                 reference_margin_pct=cand.vig_meta.reference_margin_pct,
                 kept_books_count=cand.vig_meta.kept_books_count,
                 discarded_high_vig_books_count=cand.vig_meta.discarded_high_vig_books_count,
+                min_market_fair_prob=active_policy.min_market_fair_prob,
             )
             raw_odds_json = _serialize_high_prob_offer_json(
                 consensus=cand.consensus,
@@ -1182,6 +1250,7 @@ def analyze_high_prob_alternates(
                 approved_signals_total += 1
                 game_exposure_used += effective_stake_pct / 100.0
                 approved_sides_today.add(cand.group_key)
+                approved_count_today += 1
 
         warnings.extend(game_warnings)
         game_results.append(
@@ -1220,6 +1289,7 @@ def analyze_high_prob_alternates(
         discarded_high_vig=discarded_high_vig,
         discarded_no_sharp_consensus=discarded_no_sharp_consensus,
         discarded_low_prob=discarded_low_prob,
+        discarded_low_market_prob=discarded_low_market_prob,
         discarded_low_ev=discarded_low_ev,
         qualifying_persisted=qualifying_persisted,
     )

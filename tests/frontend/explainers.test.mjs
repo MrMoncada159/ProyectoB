@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   calculatePracticeStakeAmount,
+  computeHoursToTipoff,
   extractTechnicalDetails,
   formatFriendlyApiError,
   formatLineMovementSummary,
@@ -1057,5 +1058,232 @@ describe("Spec 09 T01-T05 — explainers.mjs", () => {
     });
     assert.equal(skeletonsOnly.includes("loading-status-bar"), false);
     assert.equal((skeletonsOnly.match(/class="skeleton-card"/g) ?? []).length, 2);
+  });
+
+  it("Spec 16 T05 — early tipoff warning (> 4.0h), new quality gate labels, sharp floor funnel, and legacy compat (E15-E16)", () => {
+    // E15: deterministic hours computation (no Date.now)
+    assert.equal(computeHoursToTipoff("2027-01-01T12:00:00Z", "2027-01-01T16:00:00Z"), 4.0);
+    const slightlyOver = computeHoursToTipoff("2027-01-01T12:00:00Z", "2027-01-01T16:00:36Z");
+    assert.equal(slightlyOver !== null && slightlyOver > 4.0, true);
+    assert.equal(computeHoursToTipoff("2027-01-01T16:00:00Z", "2027-01-01T12:00:00Z"), null);
+    assert.equal(computeHoursToTipoff("not-a-date", "2027-01-01T16:00:00Z"), null);
+    assert.equal(computeHoursToTipoff("2027-01-01T12:00:00Z", ""), null);
+    assert.equal(computeHoursToTipoff(null, "2027-01-01T16:00:00Z"), null);
+
+    // Boundary 4.0h -> NO pill
+    const exactFourHtml = renderSimpleSignalCards({
+      as_of_utc: "2027-01-01T12:00:00Z",
+      signals: [
+        {
+          signal_id: 301,
+          game_id: "g-exact-4h",
+          tipoff_utc: "2027-01-01T16:00:00Z",
+          market: "spread",
+          selection: "home",
+          line: -4.5,
+          verdict: "APROBAR",
+          bookmaker_key: "pinnacle",
+          decimal_odds: 1.95,
+          model_prob: 0.56,
+          ev_pct: 5.0,
+          recommended_stake_pct: 1.0,
+          stake_pct: 1.0,
+          breakers: [],
+        },
+      ],
+    });
+    assert.equal(exactFourHtml.includes("early-tipoff-pill"), false);
+
+    // Boundary 4.01h via fallback signal.as_of_utc -> pill rendered
+    const overFourHtml = renderSimpleSignalCards({
+      signals: [
+        {
+          signal_id: 302,
+          game_id: "g-over-4h",
+          as_of_utc: "2027-01-01T12:00:00Z",
+          tipoff_utc: "2027-01-01T16:00:36Z",
+          market: "spread",
+          selection: "home",
+          line: -4.5,
+          verdict: "APROBAR",
+          bookmaker_key: "pinnacle",
+          decimal_odds: 1.95,
+          model_prob: 0.56,
+          ev_pct: 5.0,
+          recommended_stake_pct: 1.0,
+          stake_pct: 1.0,
+          breakers: [],
+        },
+      ],
+    });
+    assert.equal(overFourHtml.includes("early-tipoff-pill"), true);
+    assert.equal(overFourHtml.includes("Faltan 4.0h para el salto inicial"), true);
+
+    // New Spec 16 reason messages & precedence
+    const spreadCapSig = {
+      verdict: "DESCARTAR",
+      breakers: [],
+      raw_odds_json: JSON.stringify({
+        sanity_guard: {
+          per_game_cap_status: "spread_cap_exceeded",
+          max_abs_spread: 18.0,
+          spread_cap_triggered: true,
+          market_gate_mode: "active",
+          market_gate_triggered: false,
+          max_picks_per_game: 1,
+        },
+      }),
+    };
+    assert.equal(
+      summarizeSignalReason(spreadCapSig).includes("tope maximo permitido"),
+      true
+    );
+
+    const blockedGateSig = {
+      verdict: "DESCARTAR",
+      breakers: [],
+      raw_odds_json: JSON.stringify({
+        sanity_guard: {
+          per_game_cap_status: "not_applicable",
+          market_gate_mode: "blocked",
+          market_gate_triggered: true,
+          max_picks_per_game: 1,
+        },
+      }),
+    };
+    assert.equal(summarizeSignalReason(blockedGateSig).includes("bloqueado"), true);
+
+    const gamePickLimitSig = {
+      verdict: "DESCARTAR",
+      breakers: [],
+      raw_odds_json: JSON.stringify({
+        sanity_guard: {
+          per_game_cap_status: "game_pick_limit_reached",
+          market_gate_mode: "active",
+          max_picks_per_game: 1,
+        },
+      }),
+    };
+    assert.equal(
+      summarizeSignalReason(gamePickLimitSig).includes("limite maximo de jugadas"),
+      true
+    );
+
+    const reviewOnlySig = {
+      verdict: "REVISION_MANUAL",
+      breakers: [],
+      raw_odds_json: JSON.stringify({
+        sanity_guard: {
+          per_game_cap_status: "within_cap",
+          market_gate_mode: "review_only",
+          market_gate_triggered: true,
+          max_picks_per_game: 1,
+        },
+      }),
+    };
+    assert.equal(
+      summarizeSignalReason(reviewOnlySig).includes("modo revision"),
+      true
+    );
+
+    // E16: Spec 16 fields in high-prob card + funnel + XSS safety + legacy compat
+    const s16HpHtml = renderSimpleSignalCards({
+      mode: "high_prob_alternates",
+      as_of_utc: "2027-01-01T10:00:00Z",
+      quota_summary: {
+        candidates_evaluated: 10,
+        discarded_high_vig: 1,
+        discarded_no_sharp_consensus: 1,
+        discarded_low_market_prob: 3,
+        discarded_low_prob: 2,
+        discarded_low_ev: 2,
+        qualifying_persisted: 1,
+        events_served_from_cache: 1,
+        events_fetched_live: 0,
+        estimated_credits_used: 0,
+        alternate_regions: "eu",
+      },
+      signals: [
+        {
+          signal_id: 303,
+          game_id: "g-s16-hp",
+          tipoff_utc: "2027-01-01T18:30:00Z",
+          market: "spread",
+          selection: "home",
+          line: 8.5,
+          is_alternate: true,
+          verdict: "REVISION_MANUAL",
+          bookmaker_key: "draftkings",
+          decimal_odds: 1.48,
+          model_prob: 0.7,
+          market_fair_prob: 0.65,
+          fair_odds: 1.428,
+          ev_pct: 3.6,
+          recommended_stake_pct: 1.0,
+          stake_pct: 0.0,
+          breakers: [],
+          raw_odds_json: JSON.stringify({
+            sanity_guard: {
+              blend_space: "linear",
+              blend_weight: 0.25,
+              p_model_raw: 0.72,
+              p_market_fair: 0.65,
+              p_effective: 0.7,
+              ev_pct_raw: 6.5,
+              ev_pct_effective: 3.6,
+              ev_sanity_rail_triggered: false,
+              max_sane_ev_pct: 15.0,
+              per_game_cap_status: "spread_cap_exceeded",
+              max_game_exposure_pct: 1.5,
+              game_exposure_before_pct: 0.0,
+              dedup_collapsed_count: 1,
+              max_abs_spread: 18.0,
+              spread_cap_triggered: true,
+              market_gate_mode: XSS,
+              market_gate_triggered: true,
+              max_picks_per_game: 1,
+            },
+            high_prob_filter: {
+              mode: "high_prob_alternates",
+              min_blended_prob: 0.67,
+              min_market_fair_prob: 0.63,
+              min_ev_pct_applied: 3.0,
+              max_alt_overround: 1.08,
+              reference_overround: 1.04,
+              reference_margin_pct: 4.0,
+              kept_books_count: 2,
+              discarded_high_vig_books_count: 0,
+            },
+          }),
+        },
+      ],
+    });
+    assert.equal(s16HpHtml.includes("Faltan 8.5h para el salto inicial"), true);
+    assert.equal(s16HpHtml.includes("Piso sharp insuficiente: 3"), true);
+    assert.equal(s16HpHtml.includes("Sharp &gt;= 63%"), true);
+    assert.equal(s16HpHtml.includes("Spread sobre el tope maximo"), true);
+    assert.equal(s16HpHtml.includes("Tope spread ±18.0"), true);
+    assert.equal(s16HpHtml.includes("Max 1 pick/partido"), true);
+    assert.equal(s16HpHtml.includes("<script>"), false);
+
+    // Legacy Spec 14/15 snapshot omits new optional fields cleanly
+    const legacyParsed = extractTechnicalDetails({
+      raw_odds_json: JSON.stringify({
+        sanity_guard: {
+          blend_space: "linear",
+          per_game_cap_status: "within_cap",
+        },
+        high_prob_filter: {
+          mode: "high_prob_alternates",
+          min_blended_prob: 0.67,
+        },
+      }),
+    });
+    assert.equal(legacyParsed.sanityGuard?.maxAbsSpread, null);
+    assert.equal(legacyParsed.sanityGuard?.spreadCapTriggered, false);
+    assert.equal(legacyParsed.sanityGuard?.marketGateMode, null);
+    assert.equal(legacyParsed.sanityGuard?.maxPicksPerGame, null);
+    assert.equal(legacyParsed.highProbFilter?.minMarketFairProb, null);
+    assert.equal(s16HpHtml.includes("NaN"), false);
   });
 });

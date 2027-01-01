@@ -51,10 +51,48 @@ DEFAULT_TEAM_ALIASES: Mapping[LeagueId, Mapping[str, str]] = MappingProxyType(
                 "uconn": "connecticut huskies",
                 "unc tar heels": "north carolina tar heels",
                 "smu mustangs": "southern methodist mustangs",
+                "loyola chi ramblers": "loyola chicago ramblers",
+                "gw revolutionaries": "george washington revolutionaries",
+                "arkansas little rock trojans": "little rock trojans",
+                "tenn martin skyhawks": "ut martin skyhawks",
+                "appalachian state mountaineers": "app state mountaineers",
+                "sam houston state bearkats": "sam houston bearkats",
+                "florida international golden panthers": "florida international panthers",
+                "long beach state 49ers": "long beach state beach",
+                "cal baptist lancers": "california baptist lancers",
+                "liu sharks": "long island university sharks",
+                "liu": "long island university sharks",
+                "texas a m cc islanders": "texas a m corpus christi islanders",
+                "texas a m cc": "texas a m corpus christi islanders",
             }
         ),
     }
 )
+
+_NCAAB_DIRECT_EXPANSIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "csu": ("cal", "state"),
+        "se": ("southeast",),
+        "sw": ("southwest",),
+        "ne": ("northeast",),
+        "nw": ("northwest",),
+        "mt": ("mount",),
+        "intl": ("international",),
+        "miss": ("mississippi",),
+        "pennsylvania": ("penn",),
+    }
+)
+
+_NCAAB_LEADING_DIRECTIONALS: Mapping[str, str] = MappingProxyType(
+    {
+        "n": "northern",
+        "s": "southern",
+        "e": "eastern",
+        "w": "western",
+    }
+)
+
+_NCAAB_SAINT_PREFIXES: frozenset[str] = frozenset({"mt", "mount", "saint"})
 
 
 def _fold_team_text(raw: str) -> str:
@@ -64,17 +102,70 @@ def _fold_team_text(raw: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _normalize_ncaab_tokens(folded: str) -> str:
+    tokens = folded.split()
+    if not tokens:
+        return folded
+
+    merged: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        if idx + 1 < len(tokens) and tokens[idx] == "int" and tokens[idx + 1] == "l":
+            merged.append("international")
+            idx += 2
+        else:
+            merged.append(tokens[idx])
+            idx += 1
+
+    expanded: list[str] = []
+    n_merged = len(merged)
+    for pos, tok in enumerate(merged):
+        prev_tok = merged[pos - 1] if pos > 0 else ""
+        if pos == 0 and n_merged >= 3 and tok in _NCAAB_LEADING_DIRECTIONALS:
+            expanded.append(_NCAAB_LEADING_DIRECTIONALS[tok])
+        elif tok in _NCAAB_DIRECT_EXPANSIONS:
+            expanded.extend(_NCAAB_DIRECT_EXPANSIONS[tok])
+        elif tok == "st" and pos > 0 and prev_tok not in _NCAAB_SAINT_PREFIXES:
+            expanded.append("state")
+        else:
+            expanded.append(tok)
+    return " ".join(expanded)
+
+
 def _build_league_alias_table(
     league_id: LeagueId,
     extra_aliases: Mapping[str, str] | None,
 ) -> dict[str, str]:
     table: dict[str, str] = {}
-    for src, dst in DEFAULT_TEAM_ALIASES[league_id].items():
-        table[_fold_team_text(src)] = _fold_team_text(dst)
+    is_ncaab = league_id is LeagueId.NCAAB
+    sources: list[Mapping[str, str]] = [DEFAULT_TEAM_ALIASES[league_id]]
     if extra_aliases is not None:
-        for src, dst in extra_aliases.items():
-            table[_fold_team_text(src)] = _fold_team_text(dst)
+        sources.append(extra_aliases)
+    for mapping in sources:
+        for src, dst in mapping.items():
+            folded_src = _fold_team_text(src)
+            folded_dst = _fold_team_text(dst)
+            if is_ncaab:
+                norm_dst = _normalize_ncaab_tokens(folded_dst)
+                table[folded_src] = norm_dst
+                table[_normalize_ncaab_tokens(folded_src)] = norm_dst
+            else:
+                table[folded_src] = folded_dst
     return table
+
+
+def _normalize_with_table(
+    raw: str,
+    league_id: LeagueId,
+    table: Mapping[str, str],
+) -> str:
+    folded = _fold_team_text(raw)
+    if league_id is not LeagueId.NCAAB:
+        return table.get(folded, folded)
+    if folded in table:
+        return table[folded]
+    token_norm = _normalize_ncaab_tokens(folded)
+    return table.get(token_norm, token_norm)
 
 
 def normalize_team_name(
@@ -83,9 +174,8 @@ def normalize_team_name(
     aliases: Mapping[str, str] | None = None,
 ) -> str:
     """Normalize a team name deterministically via NFKD folding and explicit league aliases."""
-    folded = _fold_team_text(name)
     table = _build_league_alias_table(league_id, aliases)
-    return table.get(folded, folded)
+    return _normalize_with_table(name, league_id, table)
 
 
 def match_odds_events_to_games(
@@ -123,8 +213,7 @@ def match_odds_events_to_games(
     alias_table = _build_league_alias_table(league_id, team_aliases)
 
     def _norm(raw: str) -> str:
-        folded = _fold_team_text(raw)
-        return alias_table.get(folded, folded)
+        return _normalize_with_table(raw, league_id, alias_table)
 
     normalized_games = [
         (game, _norm(game.home_team_name), _norm(game.away_team_name))

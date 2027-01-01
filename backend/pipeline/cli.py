@@ -132,6 +132,33 @@ def _parse_alpha_grid_arg(raw: str | None) -> tuple[float, ...] | None:
     return tuple(values)
 
 
+def _parse_sos_alpha_grid_arg(raw: str | None) -> tuple[float, ...] | None:
+    if raw is None or not raw.strip():
+        return None
+    values: list[float] = []
+    seen: set[float] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            num = float(token)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid --sos-alpha-grid value {token!r}; expected finite numbers"
+            ) from exc
+        if not math.isfinite(num) or not (0.0 < num <= 10_000.0):
+            raise ValueError(
+                f"--sos-alpha-grid entry must lie in (0.0, 10000.0], got {num!r}"
+            )
+        if num not in seen:
+            seen.add(num)
+            values.append(num)
+    if not values:
+        raise ValueError("--sos-alpha-grid must contain at least one number")
+    return tuple(values)
+
+
 def _install_pipeline_redactor(redactor: SecretRedactor) -> None:
     _PIPELINE_LOGGER.filters = [
         existing
@@ -216,6 +243,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_RECENCY_HALF_LIFE_GAMES,
     )
+    p_train.add_argument("--sos-margin-cap", type=float, default=None)
+    p_train.add_argument("--three-pt-luck-weight", type=float, default=0.0)
+    p_train.add_argument("--target-spread-winsor-cap", type=float, default=None)
+    p_train.add_argument("--enable-v3-four-factors", action="store_true")
+    p_train.add_argument("--enable-v3-luck-feature", action="store_true")
+    p_train.add_argument("--enable-v3-sigma", action="store_true")
+    p_train.add_argument("--sigma-reg-alpha", type=float, default=0.0)
+    p_train.add_argument("--enable-oos-slope-calibration", action="store_true")
     p_train.add_argument("--allow-below-baseline", action="store_true")
     p_train.add_argument("--db", type=Path, default=None)
     p_train.add_argument("--models-dir", type=Path, default=None)
@@ -247,6 +282,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--alpha-spread-grid",
         default=None,
         help="Malla opcional de ridge_alpha_spread separada por coma (ej: 25,50,100).",
+    )
+    p_ablate.add_argument(
+        "--include-v3",
+        action="store_true",
+        help="Evaluar bloques modulares v3 (exige beats_baseline and beats_v1 and beats_v2).",
+    )
+    p_ablate.add_argument(
+        "--sos-alpha-grid",
+        default=None,
+        help="Malla opcional de sos_ridge_alpha para v3 separada por coma (ej: 3,5,10).",
     )
     p_ablate.add_argument("--promote-best", action="store_true")
     p_ablate.add_argument("--db", type=Path, default=None)
@@ -449,7 +494,7 @@ def _format_ablation_text(report: AblationReport) -> str:
         f"as_of={report.evaluation_as_of_utc.isoformat()} "
         f"mejor={report.best_candidate_variant or 'ninguno'} "
         f"promovido={report.promotion.promoted}",
-        "Variante               | Feat(S/T) | dNLL_S   | dNLL_T   | dNLL_Tot | dCRPS_Tot | std(mu) | cal_slp | Base | v1",
+        "Variante                   | Feat(S/T) | dNLL_S   | dNLL_T   | dNLL_Tot | dCRPS_Tot | std(mu) | cal_slp | cal_slp_all | Base | v1    | v2",
     ]
     for var in report.variants:
         std_str = "  n/a " if var.spread_oos_mu_std is None else f"{var.spread_oos_mu_std:>6.2f}"
@@ -458,14 +503,21 @@ def _format_ablation_text(report: AblationReport) -> str:
             if var.spread_calibration_slope is None
             else f"{var.spread_calibration_slope:>6.2f}"
         )
+        slp_all_str = (
+            "    n/a   "
+            if var.spread_calibration_slope_all is None
+            else f"{var.spread_calibration_slope_all:>10.2f}"
+        )
         lines.append(
-            f"{var.name:<22} | {var.n_features_spread:>2}/{var.n_features_total:<2}     | "
+            f"{var.name:<26} | {var.n_features_spread:>2}/{var.n_features_total:<2}     | "
             f"{var.spread_nll_delta_vs_v1:>+8.5f} | {var.total_nll_delta_vs_v1:>+8.5f} | "
             f"{var.combined_nll_delta_vs_v1:>+8.5f} | {var.combined_crps_delta_vs_v1:>+9.5f} | "
-            f"{std_str:>7} | {slp_str:>7} | "
-            f"{str(var.beats_baseline):<5}| {var.beats_v1}"
+            f"{std_str:>7} | {slp_str:>7} | {slp_all_str:>11} | "
+            f"{str(var.beats_baseline):<5}| {str(var.beats_v1):<5} | {var.beats_v2}"
         )
     lines.append(f"Promocion: {report.promotion.reason}")
+    for warn in report.warnings:
+        lines.append(f"  WARN: {warn}")
     return "\n".join(lines)
 
 
@@ -490,11 +542,16 @@ def _format_blend_text(report: BlendEvaluationReport) -> str:
             ll_s = "  n/a  " if row.log_loss is None else f"{row.log_loss:.5f}"
             ece_s = "  n/a  " if row.ece is None else f"{row.ece:.5f}"
             ev_s = "  n/a  " if row.max_ev_pct is None else f"{row.max_ev_pct:+6.2f}%"
+            hp_ece_s = "  n/a  " if row.high_prob_ece is None else f"{row.high_prob_ece:.5f}"
+            hp_brier_s = (
+                "  n/a  " if row.high_prob_brier is None else f"{row.high_prob_brier:.5f}"
+            )
             lines.append(
                 f"    {row.blend_space.value:<8} w={row.weight:4.2f} | "
                 f"LL={ll_s} ECE={ece_s} maxEV={ev_s} "
                 f"(>={report.min_ev_pct:.1f}%:{row.count_ev_gte_min:3d}, "
-                f">{report.max_sane_ev_pct:.1f}%:{row.count_ev_gt_max_sane:3d})"
+                f">{report.max_sane_ev_pct:.1f}%:{row.count_ev_gt_max_sane:3d}) | "
+                f"HP_n={row.high_prob_count:3d} HP_ECE={hp_ece_s} HP_Brier={hp_brier_s}"
             )
     for warn in report.warnings:
         lines.append(f"  WARN: {warn}")
@@ -1045,6 +1102,7 @@ def main(
                 else parse_utc_iso(str(args.as_of_utc))
             )
             alpha_grid = _parse_alpha_grid_arg(args.alpha_spread_grid)
+            sos_grid = _parse_sos_alpha_grid_arg(args.sos_alpha_grid)
             ablation_report = run_model_ablation(
                 db_path=env.sqlite_db_path,
                 models_dir=models_dir,
@@ -1069,6 +1127,8 @@ def main(
                 sos_ridge_alpha=float(args.sos_ridge_alpha),
                 recency_half_life_games=float(args.recency_half_life),
                 alpha_spread_grid=alpha_grid,
+                include_v3=bool(args.include_v3),
+                sos_alpha_grid=sos_grid,
                 promote_best=bool(args.promote_best),
                 clock_fn=clock_fn,
             )
@@ -1113,6 +1173,22 @@ def main(
                 ),
                 sos_ridge_alpha=float(args.sos_ridge_alpha),
                 recency_half_life_games=float(args.recency_half_life),
+                sos_margin_cap=(
+                    None
+                    if args.sos_margin_cap is None
+                    else float(args.sos_margin_cap)
+                ),
+                three_pt_luck_weight=float(args.three_pt_luck_weight),
+                target_spread_winsor_cap=(
+                    None
+                    if args.target_spread_winsor_cap is None
+                    else float(args.target_spread_winsor_cap)
+                ),
+                enable_v3_four_factors=bool(args.enable_v3_four_factors),
+                enable_v3_luck_feature=bool(args.enable_v3_luck_feature),
+                enable_v3_sigma=bool(args.enable_v3_sigma),
+                sigma_reg_alpha=float(args.sigma_reg_alpha),
+                enable_oos_slope_calibration=bool(args.enable_oos_slope_calibration),
             ),
             allow_below_baseline=bool(args.allow_below_baseline),
             clock_fn=clock_fn,

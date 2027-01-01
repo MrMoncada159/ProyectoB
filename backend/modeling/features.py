@@ -15,16 +15,20 @@ from backend.modeling.contracts import (
     DEFAULT_OPP_FG3_PCT_FALLBACK,
     DEFAULT_RECENCY_HALF_LIFE_GAMES,
     DEFAULT_SOS_RIDGE_ALPHA,
+    DEFAULT_THREE_PT_LUCK_PRIOR_ATTEMPTS,
     GAME_COMPLETION_BUFFER,
     LEAGUE_REFERENCE_MIN_TEAM_GAMES,
     THREE_IN_FOUR_WINDOW,
     LeagueReference,
     MatchupFeatures,
     MatchupFeaturesV2,
+    MatchupFeaturesV3,
     MissingReason,
+    ModelHyperparams,
     TargetGame,
     TeamFeatureSnapshot,
     TeamV2Snapshot,
+    TeamV3Snapshot,
     WindowStats,
 )
 from backend.modeling.exceptions import (
@@ -32,7 +36,7 @@ from backend.modeling.exceptions import (
     FeatureComputationError,
     LeagueIsolationError,
 )
-from backend.modeling.sos import solve_causal_sos_raw
+from backend.modeling.sos import RawSosRowV3, solve_causal_sos_raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +62,13 @@ class _TeamGameMetrics:
     pace: float
     ortg: float
     drtg: float
+    points: int
+    opp_points: int
+    poss_game: float
+    fg3m: int
+    fg3a: int
+    opp_fg3m: int
+    opp_fg3a: int
 
 
 def _possessions(box: TeamBoxScoreRecord) -> float:
@@ -133,6 +144,13 @@ def _compute_team_game_metrics(
         pace=pace,
         ortg=ortg,
         drtg=drtg,
+        points=team.points,
+        opp_points=opp.points,
+        poss_game=poss_game,
+        fg3m=team.fg3m,
+        fg3a=team.fg3a,
+        opp_fg3m=opp.fg3m,
+        opp_fg3a=opp.fg3a,
     )
 
 
@@ -363,6 +381,50 @@ def _build_team_v2_snapshot(
     )
 
 
+def _compute_three_pt_luck(
+    *,
+    fg3m_total: int,
+    fg3a_total: int,
+    poss_total: float,
+    lg_fg3_pct: float,
+    prior_attempts: float = DEFAULT_THREE_PT_LUCK_PRIOR_ATTEMPTS,
+) -> float:
+    if fg3a_total <= 0:
+        return 0.0
+    raw_pct = float(fg3m_total) / float(fg3a_total)
+    shrunk_pct = (float(fg3m_total) + prior_attempts * lg_fg3_pct) / (
+        float(fg3a_total) + prior_attempts
+    )
+    luck = (raw_pct - shrunk_pct) * (float(fg3a_total) / max(poss_total, 1.0)) * 300.0
+    return min(50.0, max(-50.0, luck))
+
+
+def _build_team_v3_snapshot(
+    *,
+    team_rows: list[_TeamGameMetrics],
+    lg_fg3_pct: float,
+) -> TeamV3Snapshot:
+    fg3m_sum = sum(r.fg3m for r in team_rows)
+    fg3a_sum = sum(r.fg3a for r in team_rows)
+    opp_fg3m_sum = sum(r.opp_fg3m for r in team_rows)
+    opp_fg3a_sum = sum(r.opp_fg3a for r in team_rows)
+    poss_sum = math.fsum(r.poss_game for r in team_rows)
+    return TeamV3Snapshot(
+        off_3p_luck=_compute_three_pt_luck(
+            fg3m_total=fg3m_sum,
+            fg3a_total=fg3a_sum,
+            poss_total=poss_sum,
+            lg_fg3_pct=lg_fg3_pct,
+        ),
+        def_3p_luck=_compute_three_pt_luck(
+            fg3m_total=opp_fg3m_sum,
+            fg3a_total=opp_fg3a_sum,
+            poss_total=poss_sum,
+            lg_fg3_pct=lg_fg3_pct,
+        ),
+    )
+
+
 class FeatureBuilder:
     """Strictly causal matchup feature builder isolated to a single league."""
 
@@ -374,6 +436,9 @@ class FeatureBuilder:
         sos_ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
         recency_half_life_games: float = DEFAULT_RECENCY_HALF_LIFE_GAMES,
         include_v2_features: bool = True,
+        sos_margin_cap: float | None = None,
+        three_pt_luck_weight: float = 0.0,
+        include_v3_features: bool = True,
     ) -> None:
         if not math.isfinite(sos_ridge_alpha) or sos_ridge_alpha <= 0.0:
             raise ValueError(
@@ -386,11 +451,45 @@ class FeatureBuilder:
                 "recency_half_life_games must be finite and in (0.5, 20.0], "
                 f"got {recency_half_life_games!r}"
             )
+        if sos_margin_cap is not None and (
+            not math.isfinite(sos_margin_cap) or not (10.0 <= sos_margin_cap <= 60.0)
+        ):
+            raise ValueError(
+                f"sos_margin_cap must be finite and in [10.0, 60.0], got {sos_margin_cap!r}"
+            )
+        if not math.isfinite(three_pt_luck_weight) or not (
+            0.0 <= three_pt_luck_weight <= 1.0
+        ):
+            raise ValueError(
+                "three_pt_luck_weight must be finite and in [0.0, 1.0], "
+                f"got {three_pt_luck_weight!r}"
+            )
         self._repository = repository
         self._league_config = league_config
         self._sos_ridge_alpha = sos_ridge_alpha
         self._recency_half_life_games = recency_half_life_games
         self._include_v2_features = include_v2_features
+        self._sos_margin_cap = sos_margin_cap
+        self._three_pt_luck_weight = three_pt_luck_weight
+        self._include_v3_features = include_v3_features
+
+    @classmethod
+    def from_hyperparams(
+        cls,
+        *,
+        repository: StatsHistoryRepository,
+        league_config: LeagueConfig,
+        hyperparams: ModelHyperparams,
+    ) -> "FeatureBuilder":
+        """Build a FeatureBuilder aligned exactly with a fitted model's hyperparameters."""
+        return cls(
+            repository=repository,
+            league_config=league_config,
+            sos_ridge_alpha=hyperparams.sos_ridge_alpha,
+            recency_half_life_games=hyperparams.recency_half_life_games,
+            sos_margin_cap=hyperparams.sos_margin_cap,
+            three_pt_luck_weight=hyperparams.three_pt_luck_weight,
+        )
 
     def build_matchup_features(
         self,
@@ -471,8 +570,16 @@ class FeatureBuilder:
             reasons.append(MissingReason.LEAGUE_REFERENCE_UNAVAILABLE)
 
         v2_features: MatchupFeaturesV2 | None = None
+        v3_features: MatchupFeaturesV3 | None = None
         if not reasons and self._include_v2_features and league_ref is not None:
-            sos_rows = [
+            total_fg3m = sum(row.fg3m for row in all_metrics)
+            total_fg3a = sum(row.fg3a for row in all_metrics)
+            lg_fg3_pct = (
+                min(1.0, max(0.0, float(total_fg3m) / float(total_fg3a)))
+                if total_fg3a > 0
+                else DEFAULT_OPP_FG3_PCT_FALLBACK
+            )
+            sos_rows: list[RawSosRowV3] = [
                 (
                     row.game_id,
                     row.tipoff_utc,
@@ -482,6 +589,11 @@ class FeatureBuilder:
                     row.is_neutral_site,
                     row.ortg,
                     row.pace,
+                    float(row.points),
+                    float(row.opp_points),
+                    row.poss_game,
+                    row.fg3m,
+                    row.fg3a,
                 )
                 for row in all_metrics
             ]
@@ -490,6 +602,9 @@ class FeatureBuilder:
                 lg_ortg=league_ref.lg_ortg,
                 lg_pace=league_ref.lg_pace,
                 ridge_alpha=self._sos_ridge_alpha,
+                margin_cap=self._sos_margin_cap,
+                three_pt_luck_weight=self._three_pt_luck_weight,
+                lg_fg3_pct=lg_fg3_pct,
             )
             travel_ctx = compute_travel_context(
                 league_id=self._league_config.league_id,
@@ -527,6 +642,19 @@ class FeatureBuilder:
                 away_at_altitude=travel_ctx.away_at_altitude,
                 altitude_game=travel_ctx.altitude_game,
             )
+            if self._include_v3_features:
+                v3_features = MatchupFeaturesV3(
+                    sos_ridge_alpha=self._sos_ridge_alpha,
+                    sos_margin_cap=self._sos_margin_cap,
+                    three_pt_luck_weight=self._three_pt_luck_weight,
+                    lg_fg3_pct=lg_fg3_pct,
+                    home=_build_team_v3_snapshot(
+                        team_rows=home_rows, lg_fg3_pct=lg_fg3_pct
+                    ),
+                    away=_build_team_v3_snapshot(
+                        team_rows=away_rows, lg_fg3_pct=lg_fg3_pct
+                    ),
+                )
 
         return MatchupFeatures(
             league_id=self._league_config.league_id,
@@ -542,4 +670,5 @@ class FeatureBuilder:
             critical_data_complete=not reasons,
             missing_reasons=tuple(reasons),
             v2_features=v2_features,
+            v3_features=v3_features,
         )

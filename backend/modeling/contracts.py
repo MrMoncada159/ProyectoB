@@ -34,6 +34,16 @@ MIN_TRAIN_SAMPLES = 30
 DEFAULT_SOS_RIDGE_ALPHA = 10.0
 DEFAULT_RECENCY_HALF_LIFE_GAMES = 3.0
 DEFAULT_OPP_FG3_PCT_FALLBACK = 0.35
+DEFAULT_SIGMA_FEATURE_NAMES: tuple[str, ...] = ("three_par", "pace")
+V3_SIGMA_FEATURE_NAMES: tuple[str, ...] = (
+    "three_par",
+    "pace",
+    "inv_sqrt_min_games",
+    "abs_mu_spread",
+)
+DEFAULT_THREE_PT_LUCK_PRIOR_ATTEMPTS = 200.0
+OOS_SLOPE_MIN = 0.70
+OOS_SLOPE_MAX = 1.80
 
 Ratio = Annotated[float, Field(ge=0.0, le=1.0)]
 
@@ -43,6 +53,7 @@ class FeatureVersion(StrEnum):
 
     V1 = "v1"
     V2 = "v2"
+    V3 = "v3"
 
 
 class FeatureFamily(StrEnum):
@@ -84,6 +95,30 @@ class ModelHyperparams(BaseModel):
     recency_half_life_games: float = Field(
         default=DEFAULT_RECENCY_HALF_LIFE_GAMES, gt=0.5, le=20.0
     )
+    sos_margin_cap: float | None = Field(default=None, ge=10.0, le=60.0)
+    three_pt_luck_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    target_spread_winsor_cap: float | None = Field(default=None, ge=10.0, le=60.0)
+    enable_v3_four_factors: bool = False
+    enable_v3_luck_feature: bool = False
+    enable_v3_sigma: bool = False
+    sigma_reg_alpha: float = Field(default=0.0, ge=0.0, le=1000.0)
+    enable_oos_slope_calibration: bool = False
+    oos_slope_prior_weight: float = Field(default=400.0, ge=1.0, le=10_000.0)
+    min_oos_calibration_samples: int = Field(default=40, ge=20, le=500)
+
+    def _has_non_default_v3_fields(self) -> bool:
+        return (
+            self.sos_margin_cap is not None
+            or self.three_pt_luck_weight != 0.0
+            or self.target_spread_winsor_cap is not None
+            or self.enable_v3_four_factors
+            or self.enable_v3_luck_feature
+            or self.enable_v3_sigma
+            or self.sigma_reg_alpha != 0.0
+            or self.enable_oos_slope_calibration
+            or self.oos_slope_prior_weight != 400.0
+            or self.min_oos_calibration_samples != 40
+        )
 
     @model_validator(mode="after")
     def _validate_version_and_families(self) -> Self:
@@ -92,11 +127,15 @@ class ModelHyperparams(BaseModel):
                 raise ValueError(
                     "feature_version='v1' requires enabled_families to be empty"
                 )
+            if self._has_non_default_v3_fields():
+                raise ValueError(
+                    "feature_version='v1' does not accept non-default v3 parameters"
+                )
             return self
 
         if not self.enabled_families:
             raise ValueError(
-                "feature_version='v2' requires at least one enabled feature family"
+                f"feature_version={self.feature_version.value!r} requires at least one enabled feature family"
             )
         if len(set(self.enabled_families)) != len(self.enabled_families):
             raise ValueError("enabled_families must not contain duplicates")
@@ -105,6 +144,13 @@ class ModelHyperparams(BaseModel):
             raise ValueError(
                 "enabled_families must follow canonical order "
                 f"{tuple(f.value for f in CANONICAL_FAMILY_ORDER)}"
+            )
+        if (
+            self.feature_version is FeatureVersion.V2
+            and self._has_non_default_v3_fields()
+        ):
+            raise ValueError(
+                "feature_version='v2' does not accept non-default v3 parameters"
             )
         return self
 
@@ -118,6 +164,7 @@ class ModelHyperparams(BaseModel):
 
     @model_serializer(mode="plain")
     def _serialize_backward_compatible(self) -> dict[str, object]:
+        has_v3 = self._has_non_default_v3_fields()
         is_legacy_v1 = (
             self.feature_version is FeatureVersion.V1
             and not self.enabled_families
@@ -125,6 +172,7 @@ class ModelHyperparams(BaseModel):
             and self.ridge_alpha_total is None
             and self.sos_ridge_alpha == DEFAULT_SOS_RIDGE_ALPHA
             and self.recency_half_life_games == DEFAULT_RECENCY_HALF_LIFE_GAMES
+            and not has_v3
         )
         if is_legacy_v1:
             return {
@@ -132,7 +180,7 @@ class ModelHyperparams(BaseModel):
                 "z_clip": self.z_clip,
                 "sigma_theta_bound": self.sigma_theta_bound,
             }
-        return {
+        payload: dict[str, object] = {
             "ridge_alpha": self.ridge_alpha,
             "z_clip": self.z_clip,
             "sigma_theta_bound": self.sigma_theta_bound,
@@ -143,6 +191,22 @@ class ModelHyperparams(BaseModel):
             "sos_ridge_alpha": self.sos_ridge_alpha,
             "recency_half_life_games": self.recency_half_life_games,
         }
+        if self.feature_version is FeatureVersion.V3 or has_v3:
+            payload.update(
+                {
+                    "sos_margin_cap": self.sos_margin_cap,
+                    "three_pt_luck_weight": self.three_pt_luck_weight,
+                    "target_spread_winsor_cap": self.target_spread_winsor_cap,
+                    "enable_v3_four_factors": self.enable_v3_four_factors,
+                    "enable_v3_luck_feature": self.enable_v3_luck_feature,
+                    "enable_v3_sigma": self.enable_v3_sigma,
+                    "sigma_reg_alpha": self.sigma_reg_alpha,
+                    "enable_oos_slope_calibration": self.enable_oos_slope_calibration,
+                    "oos_slope_prior_weight": self.oos_slope_prior_weight,
+                    "min_oos_calibration_samples": self.min_oos_calibration_samples,
+                }
+            )
+        return payload
 
 
 class WalkForwardConfig(BaseModel):
@@ -312,6 +376,28 @@ class MatchupFeaturesV2(BaseModel):
     altitude_game: bool
 
 
+class TeamV3Snapshot(BaseModel):
+    """Causal Spec 16 v3 Bayesian 3-point shooting luck residuals for one team."""
+
+    model_config = STRICT
+
+    off_3p_luck: float = Field(ge=-50.0, le=50.0)
+    def_3p_luck: float = Field(ge=-50.0, le=50.0)
+
+
+class MatchupFeaturesV3(BaseModel):
+    """Causal Spec 16 v3 extension payload attached when critical data is complete."""
+
+    model_config = STRICT
+
+    sos_ridge_alpha: float = Field(gt=0.0, le=10_000.0)
+    sos_margin_cap: float | None = Field(default=None, ge=10.0, le=60.0)
+    three_pt_luck_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    lg_fg3_pct: Ratio
+    home: TeamV3Snapshot
+    away: TeamV3Snapshot
+
+
 class MatchupFeatures(BaseModel):
     """Auditable strictly causal feature snapshot for a single matchup."""
 
@@ -330,6 +416,7 @@ class MatchupFeatures(BaseModel):
     critical_data_complete: bool
     missing_reasons: tuple[MissingReason, ...]
     v2_features: MatchupFeaturesV2 | None = None
+    v3_features: MatchupFeaturesV3 | None = None
 
     @model_validator(mode="after")
     def _validate_matchup(self) -> Self:
@@ -361,6 +448,8 @@ class MatchupFeatures(BaseModel):
         payload = self.model_dump(mode="json")
         if self.v2_features is None:
             payload.pop("v2_features", None)
+        if self.v3_features is None:
+            payload.pop("v3_features", None)
         payload["as_of_utc"] = format_utc_iso(self.as_of_utc)
         payload["data_cutoff_utc"] = format_utc_iso(self.data_cutoff_utc)
         payload["tipoff_utc"] = format_utc_iso(self.tipoff_utc)
@@ -428,11 +517,15 @@ class FittedMarketModel(BaseModel):
     coefficients: tuple[float, ...]
     feature_center: tuple[float, ...]
     feature_scale: tuple[float, ...]
-    sigma_theta: tuple[float, float, float]
+    sigma_theta: tuple[float, ...]
     z3_center: float
     z3_scale: float = Field(gt=0.0)
     zp_center: float
     zp_scale: float = Field(gt=0.0)
+    sigma_feature_names: tuple[str, ...] = DEFAULT_SIGMA_FEATURE_NAMES
+    sigma_centers: tuple[float, ...] | None = None
+    sigma_scales: tuple[float, ...] | None = None
+    mu_calibration_slope: float = Field(default=1.0, ge=0.6, le=2.0)
 
     @model_validator(mode="after")
     def _validate_lengths_and_scales(self) -> Self:
@@ -447,7 +540,63 @@ class FittedMarketModel(BaseModel):
             )
         if any(scale <= 0.0 for scale in self.feature_scale):
             raise ValueError("All feature_scale entries must be strictly positive")
+        n_sigma = len(self.sigma_feature_names)
+        if len(self.sigma_theta) != 1 + n_sigma:
+            raise ValueError(
+                f"sigma_theta length ({len(self.sigma_theta)}) must equal "
+                f"1 + len(sigma_feature_names) ({1 + n_sigma})"
+            )
+        if (self.sigma_centers is None) != (self.sigma_scales is None):
+            raise ValueError(
+                "sigma_centers and sigma_scales must both be provided or both be None"
+            )
+        if self.sigma_centers is not None and self.sigma_scales is not None:
+            if len(self.sigma_centers) != n_sigma or len(self.sigma_scales) != n_sigma:
+                raise ValueError(
+                    "sigma_centers and sigma_scales must match sigma_feature_names length"
+                )
+            if any(scale <= 0.0 for scale in self.sigma_scales):
+                raise ValueError("All sigma_scales entries must be strictly positive")
         return self
+
+    @model_serializer(mode="plain")
+    def _serialize_backward_compatible(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "market": self.market.value,
+            "feature_names": list(self.feature_names),
+            "coefficients": list(self.coefficients),
+            "feature_center": list(self.feature_center),
+            "feature_scale": list(self.feature_scale),
+            "sigma_theta": list(self.sigma_theta),
+            "z3_center": self.z3_center,
+            "z3_scale": self.z3_scale,
+            "zp_center": self.zp_center,
+            "zp_scale": self.zp_scale,
+        }
+        is_legacy = (
+            self.sigma_feature_names == DEFAULT_SIGMA_FEATURE_NAMES
+            and self.sigma_centers is None
+            and self.sigma_scales is None
+            and self.mu_calibration_slope == 1.0
+        )
+        if not is_legacy:
+            payload.update(
+                {
+                    "sigma_feature_names": list(self.sigma_feature_names),
+                    "sigma_centers": (
+                        list(self.sigma_centers)
+                        if self.sigma_centers is not None
+                        else None
+                    ),
+                    "sigma_scales": (
+                        list(self.sigma_scales)
+                        if self.sigma_scales is not None
+                        else None
+                    ),
+                    "mu_calibration_slope": self.mu_calibration_slope,
+                }
+            )
+        return payload
 
 
 class FittedProjectionModel(BaseModel):
@@ -458,7 +607,7 @@ class FittedProjectionModel(BaseModel):
     league_id: LeagueId
     season: str = Field(min_length=4, max_length=32)
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[123]-[0-9a-f]{12}$"
     )
     fit_as_of_utc: UtcDatetime
     trained_through_utc: UtcDatetime
@@ -547,7 +696,7 @@ class ProjectionResult(BaseModel):
     game_id: str = Field(min_length=1, max_length=128)
     as_of_utc: UtcDatetime
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[123]-[0-9a-f]{12}$"
     )
     critical_data_complete: bool
     spread: MarketProjection | None
@@ -625,7 +774,7 @@ class FoldMetrics(BaseModel):
     test_end_utc: UtcDatetime
     n_train: int = Field(ge=MIN_TRAIN_SAMPLES)
     model_version: str = Field(
-        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[12]-[0-9a-f]{12}$"
+        pattern=r"^(nba|euroleague|ncaab)-ridge-logsigma-v[123]-[0-9a-f]{12}$"
     )
     spread: MarketFoldMetrics
     total: MarketFoldMetrics

@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 import math
+from typing import TypeGuard
 
 import numpy as np
 import numpy.typing as npt
@@ -20,6 +21,21 @@ _SOS_PACE_MAX = 150.0
 
 FloatArray = npt.NDArray[np.float64]
 RawSosRow = tuple[str, datetime, str, str, bool, bool, float, float]
+RawSosRowV3 = tuple[
+    str,
+    datetime,
+    str,
+    str,
+    bool,
+    bool,
+    float,
+    float,
+    float,
+    float,
+    float,
+    int,
+    int,
+]
 
 
 class SosObservation(BaseModel):
@@ -52,16 +68,25 @@ def _clamp(value: float, low: float, high: float) -> float:
     return min(high, max(low, value))
 
 
+def _is_v3_row(row: RawSosRow | RawSosRowV3) -> TypeGuard[RawSosRowV3]:
+    return len(row) == 13
+
+
 def solve_causal_sos_raw(
-    rows: Sequence[RawSosRow],
+    rows: Sequence[RawSosRow | RawSosRowV3],
     *,
     lg_ortg: float,
     lg_pace: float,
     ridge_alpha: float = DEFAULT_SOS_RIDGE_ALPHA,
+    margin_cap: float | None = None,
+    three_pt_luck_weight: float = 0.0,
+    lg_fg3_pct: float | None = None,
 ) -> dict[str, tuple[float, float, float]]:
     """Accumulate SPD normal equations in O(N) over raw pre-validated tuples.
 
-    Each row is ``(game_id, tipoff_utc, team_id, opponent_team_id, is_home, is_neutral_site, ortg, pace)``.
+    Supports both 8-tuple legacy rows and 13-tuple v3 rows carrying
+    ``(points, opp_points, poss_game, fg3m, fg3a)`` for optional margin capping
+    and causal 3-point shooting luck regression.
     Returns ``{team_id: (ortg_sos, drtg_sos, pace_sos)}``.
     """
     if not math.isfinite(ridge_alpha) or ridge_alpha <= 0.0:
@@ -70,6 +95,25 @@ def solve_causal_sos_raw(
         raise ValueError(f"lg_ortg must be finite and > 0, got {lg_ortg!r}")
     if not math.isfinite(lg_pace) or lg_pace <= 0.0:
         raise ValueError(f"lg_pace must be finite and > 0, got {lg_pace!r}")
+    if margin_cap is not None and (
+        not math.isfinite(margin_cap) or not (10.0 <= margin_cap <= 60.0)
+    ):
+        raise ValueError(
+            f"SOS margin_cap must be finite and in [10.0, 60.0], got {margin_cap!r}"
+        )
+    if not math.isfinite(three_pt_luck_weight) or not (0.0 <= three_pt_luck_weight <= 1.0):
+        raise ValueError(
+            "three_pt_luck_weight must be finite and in [0.0, 1.0], "
+            f"got {three_pt_luck_weight!r}"
+        )
+    if three_pt_luck_weight > 0.0 and lg_fg3_pct is None:
+        raise ValueError("lg_fg3_pct is required when three_pt_luck_weight > 0.0")
+    if lg_fg3_pct is not None and (
+        not math.isfinite(lg_fg3_pct) or not (0.0 <= lg_fg3_pct <= 1.0)
+    ):
+        raise ValueError(
+            f"lg_fg3_pct must be finite and in [0.0, 1.0], got {lg_fg3_pct!r}"
+        )
     if not rows:
         raise ModelFitError("Cannot solve causal SOS with empty observations")
 
@@ -83,13 +127,53 @@ def solve_causal_sos_raw(
     gram_rtg: FloatArray = ridge_alpha * np.eye(dim_rtg, dtype=np.float64)
     rhs_rtg: FloatArray = np.zeros(dim_rtg, dtype=np.float64)
 
-    pace_games: dict[str, RawSosRow] = {}
+    pace_games: dict[str, RawSosRow | RawSosRowV3] = {}
     for row in sorted_rows:
-        game_id, _, team_id, opp_id, is_home, is_neutral, ortg, _ = row
+        if _is_v3_row(row):
+            (
+                game_id,
+                _,
+                team_id,
+                opp_id,
+                is_home,
+                is_neutral,
+                ortg,
+                _,
+                pts,
+                opp_pts,
+                poss_g,
+                fg3m,
+                fg3a,
+            ) = row
+            eff_ortg = ortg
+            if margin_cap is not None and poss_g > 0.0:
+                capped_margin = _clamp(pts - opp_pts, -margin_cap, margin_cap)
+                mid = 0.5 * (pts + opp_pts)
+                eff_ortg = 100.0 * (mid + 0.5 * capped_margin) / poss_g
+            if (
+                three_pt_luck_weight > 0.0
+                and fg3a > 0
+                and poss_g > 0.0
+                and lg_fg3_pct is not None
+            ):
+                eff_ortg -= (
+                    three_pt_luck_weight
+                    * 3.0
+                    * (float(fg3m) - float(fg3a) * lg_fg3_pct)
+                    * 100.0
+                    / poss_g
+                )
+        else:
+            game_id = row[0]
+            team_id = row[2]
+            opp_id = row[3]
+            is_home = row[4]
+            is_neutral = row[5]
+            eff_ortg = row[6]
         off_i = team_idx[team_id]
         def_j = n_teams + team_idx[opp_id]
         h_r = 0.0 if is_neutral else (1.0 if is_home else -1.0)
-        y_r = ortg - lg_ortg
+        y_r = eff_ortg - lg_ortg
 
         gram_rtg[off_i, off_i] += 1.0
         gram_rtg[def_j, def_j] += 1.0
@@ -187,6 +271,7 @@ def solve_causal_sos(
 __all__ = [
     "DEFAULT_SOS_RIDGE_ALPHA",
     "RawSosRow",
+    "RawSosRowV3",
     "SosObservation",
     "TeamSosRating",
     "solve_causal_sos",

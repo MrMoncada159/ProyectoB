@@ -34,6 +34,7 @@
 | 13 | `13-ncaab-espn-live.md` | [x] Completada | 01–12b | ≥ 90 % (`backend/pipeline/`) |
 | 14 | `14-market-sanity-and-per-game-cap.md` | [x] Completada | 01–13 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
 | 15 | `15-high-probability-alternate-lines.md` | [x] Completada | 01–14 | ≥ 90 % (`backend/pipeline/`) / ≥ 85 % (`backend/web/`) / ≥ 80 % UI |
+| 16 | `16-v3-opponent-adjusted-model-and-quality-gates.md` | [x] Completada | 01–15 | ≥ 90 % (`backend/modeling/`, `backend/pipeline/`) / ≥ 85 % (`backend/odds/`, `backend/web/`) / ≥ 80 % UI |
 
 ---
 
@@ -251,6 +252,18 @@
   - Cualquier llamada a `fetch_event_alternate_odds` desde el Modo Estándar, más de `min(max_events, 3)` llamadas live en una solicitud o consumo por debajo de `daily_quota_reserve`.
   - Persistencia de una señal en modo Alta Probabilidad con `model_prob < 0.67`, `ev_pct < min_ev_pct_applied` o `reference_overround > 1.08 + OVERROUND_TOL`, o `APROBAR` con `ev_pct > 15.0 %`.
   - Red abierta en tests/`MOCK_MODE=true`, fallback silencioso a fixtures con `MOCK_MODE=false`, fuga de secretos, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
+
+## 16 — Modelo v3 Ajustado por Oponente, Guardias de Calidad por Liga y Matcher NCAAB (`specs/16-v3-opponent-adjusted-model-and-quality-gates.md`)
+- **Estado:** [x] Completada (2027-01-01 — Node v26 `35/35` [`99.09 %` líneas / `86.48 %` ramas / `99.31 %` funcs], `pytest` `271 passed` [`95 %` global], `core_math 99 %`, `leagues 99 %`, `adapters 93 %`, `modeling 94 %` [`sos.py 99 %`, `features.py 98 %`, `projection.py 96 %`], `odds 98 %` [`matcher.py 100 %`], `gemini 99 %`, `services 95 %`, `api 95 %`, `web 92 %`, `pipeline 94 %` [`high_prob_alternates.py 97 %`, `cli.py 96 %`, `contracts.py 96 %`, `market_sanity.py 95 %`, `ablation.py 92 %`, `trainer.py 100 %`], `mypy --strict` `0` issues en `82` archivos; dry-run `v3` verde en NBA [`v3_luck_sos_cap22`, `slp_all=1.02`, `beats_v2=True`] y NCAAB [`v3_luck_sos@s3_a100`, `dNLL_Tot=+0.10300`, `beats_v2=True`, 4 variantes explosivas omitidas vía `warnings`]; pendiente commit, promoción de modelos reales y reinicio `uvicorn`)
+- **Objetivo exacto:** añadir esquema `v3` causal retrocompatible en `backend/modeling/` (SOS con `margin_cap` y regresión de suerte `3P%`, *Four Factors*, residual bayesiano `3P%`, `log_sigma` `v3` con regularización L2 sobre residuos reales sin recortar, y recalibración causal OOS de pendiente `mu_calibration_slope`), ablación modular `v3` en `backend/pipeline/ablation.py` con puerta estricta `beats_baseline and beats_v1 and beats_v2`, `--sos-alpha-grid` y `cal_slp_all`, guardias por liga (`max_abs_spread=18.0`, `spread_gate_mode=REVIEW_ONLY` en NCAAB, `max_picks_per_game=1` global entre modos Estándar y Alta Probabilidad), métricas de cola alta en `evaluate-blend` (`high_prob_ece`, `high_prob_brier` para `p_blend >= 0.65`) y piso `min_market_fair_prob=0.63` en Spec 15, normalizador determinista `_normalize_ncaab_tokens` + alias explícitos en `backend/odds/matcher.py` (cero *fuzzy matching*, protegiendo *Saint*), y aviso visual determinista `.early-tipoff-pill` (`> 4.0 h` respecto a `as_of_utc`) + soporte de nuevos campos en `frontend/` (`10` archivos, CSP `'self'`), sin tocar Specs `01–06`, `configs/leagues/*.yaml` ni esquema SQLite.
+- **Dependencias:** 01–15.
+- **Cobertura mínima:** ≥ 90 % líneas y ramas en `backend/modeling/` y `backend/pipeline/`, ≥ 85 % en `backend/odds/` y `backend/web/`, ≥ 80 % líneas/ramas/funciones en Node v26 sobre los 7 módulos puros de `frontend/js/`, regresión intacta de los 10 paquetes backend y `mypy --strict` sobre los 10 paquetes.
+- **Criterios de fallo / bloqueo (impiden cerrar 16):**
+  - Ruptura de JSON serializado o `artifact_sha256` en modelos `v1`/`v2` existentes, o fuga temporal (`>= as_of_utc - 4 h`) en `SOS`, `lg_fg3_pct`, *Four Factors* o recalibración OOS de pendiente.
+  - Promoción con `--promote-best` de un candidato `v3` sin cumplir `beats_baseline and beats_v1 and beats_v2`, o winsorización de residuos usados para ajustar `log_sigma`.
+  - Emisión de `APROBAR`/`REVISION_MANUAL` o llamada a Gemini cuando `|selection_line| > max_abs_spread` (`18.0` en NCAAB), más de `max_picks_per_game` (`1`) señales `APROBAR` en un mismo partido/día UTC entre modos, o `APROBAR`/`stake_pct > 0.0` con `spread_gate_mode=REVIEW_ONLY`.
+  - Persistencia en Modo Alta Probabilidad con `market_fair_prob < min_market_fair_prob` (`0.63`), o uso de *fuzzy matching* / alteración de `NBA`/`EUROLEAGUE` / nombres *Saint* en `backend/odds/matcher.py`.
+  - Uso de `Date.now()` en `frontend/js/explainers.mjs`, `len(frontend/*) != 10`, `len(backend/web/*.py) != 3`, cambios en Specs `01–06`, `configs/leagues/*.yaml` o esquema SQLite, cobertura por debajo de umbral o fallo en `mypy --strict` sobre los 10 paquetes.
 
 ---
 

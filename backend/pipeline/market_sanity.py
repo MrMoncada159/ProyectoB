@@ -61,6 +61,7 @@ from backend.pipeline.contracts import (
     BlendWeightMetrics,
     LeagueSanityPolicy,
     MarketBlendSummary,
+    MarketGateMode,
     PerGameCapStatus,
     SanityGuardAudit,
 )
@@ -105,6 +106,9 @@ _SPREAD_MU_BOUND = 60.0
 _TOTAL_MU_MIN = 50.0
 _TOTAL_MU_MAX = 350.0
 _PAGE_LIMIT = 500
+_HP_THRESHOLD = 0.65
+_HP_BIN_WIDTH = 0.05
+_HP_N_BINS = 7
 
 GroupKey = tuple[MarketType, bool, Selection] | tuple[MarketType, Selection]
 
@@ -427,9 +431,10 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
         usage_date_utc: str,
         cutoff: datetime,
         dedup_group_by_alternate: bool,
-    ) -> tuple[float, set[GroupKey]]:
+    ) -> tuple[float, set[GroupKey], int]:
         used_pct = 0.0
         approved_keys: set[GroupKey] = set()
+        approved_count = 0
         offset = 0
         while True:
             page = self._paper_repo.list_signals(
@@ -443,6 +448,7 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             for sig in page:
                 if sig.usage_date_utc == usage_date_utc:
                     used_pct += sig.stake_pct
+                    approved_count += 1
                     approved_keys.add(
                         _group_key(
                             sig.market,
@@ -454,7 +460,7 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             if len(page) < _PAGE_LIMIT:
                 break
             offset += _PAGE_LIMIT
-        return used_pct / 100.0, approved_keys
+        return used_pct / 100.0, approved_keys, approved_count
 
     def analyze_game(
         self,
@@ -510,9 +516,10 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             user_news_text=news_text,
         )
 
-        feature_builder = FeatureBuilder(
+        feature_builder = FeatureBuilder.from_hyperparams(
             repository=self._stats_repo,
             league_config=league_config,
+            hyperparams=fitted_model.hyperparams,
         )
         features = feature_builder.build_matchup_features(
             target=TargetGame.from_game_record(game),
@@ -730,12 +737,14 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             )
 
         # Phase 3: Ranking, per-game cap, anti-duplicate side guard, EV sanity rail, persist
-        game_exposure_used, approved_keys_today = self._query_game_approved_exposure_today(
-            league_id=league_id,
-            game_id=game.game_id,
-            usage_date_utc=usage_date,
-            cutoff=cutoff,
-            dedup_group_by_alternate=policy.dedup_group_by_alternate,
+        game_exposure_used, approved_keys_today, approved_count_today = (
+            self._query_game_approved_exposure_today(
+                league_id=league_id,
+                game_id=game.game_id,
+                usage_date_utc=usage_date,
+                cutoff=cutoff,
+                dedup_group_by_alternate=policy.dedup_group_by_alternate,
+            )
         )
         cap_game = min(
             policy.max_game_exposure_fraction,
@@ -748,13 +757,42 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             remaining_game = max(0.0, cap_game - game_exposure_used)
             audit_result: GeminiAuditResult | None = None
             ev_sanity_triggered = False
+            gate_mode = policy.market_gate_mode_for(cand.consensus.market)
+            spread_cap_triggered = (
+                cand.consensus.market is MarketType.SPREAD
+                and policy.max_abs_spread is not None
+                and abs(cand.selection_line) > policy.max_abs_spread
+            )
+            market_gate_triggered = False
 
-            if (
+            if spread_cap_triggered:
+                cap_status = PerGameCapStatus.SPREAD_CAP_EXCEEDED
+                breakers: tuple[CircuitBreaker, ...] = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                warnings.append(
+                    f"spread_cap: |linea|={abs(cand.selection_line):.2f} supera "
+                    f"max_abs_spread={policy.max_abs_spread:.2f} en {game.game_id}; "
+                    "oferta descartada."
+                )
+            elif gate_mode is MarketGateMode.BLOCKED:
+                market_gate_triggered = True
+                cap_status = PerGameCapStatus.NOT_APPLICABLE
+                breakers = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                warnings.append(
+                    f"market_gate: Mercado {cand.consensus.market.value} bloqueado "
+                    f"para {league_id.value} hasta superar Log-Loss del mercado."
+                )
+            elif (
                 policy.block_duplicate_approved_side_same_day
                 and cand.group_key in approved_keys_today
             ):
                 cap_status = PerGameCapStatus.DUPLICATE_SIDE_BLOCKED
-                breakers: tuple[CircuitBreaker, ...] = ()
+                breakers = ()
                 verdict = SignalVerdict.DESCARTAR
                 recommended_stake_pct = 0.0
                 effective_stake_pct = 0.0
@@ -772,6 +810,16 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
                 warnings.append(
                     f"per_game_cap: Exposicion maxima por partido ({cap_game * 100.0:.2f}%) "
                     f"agotada para {game.game_id}; oferta descartada."
+                )
+            elif approved_count_today >= policy.max_picks_per_game:
+                cap_status = PerGameCapStatus.GAME_PICK_LIMIT_REACHED
+                breakers = ()
+                verdict = SignalVerdict.DESCARTAR
+                recommended_stake_pct = 0.0
+                effective_stake_pct = 0.0
+                warnings.append(
+                    f"per_game_cap: Se alcanzo el limite de {policy.max_picks_per_game} "
+                    f"pick(s) APROBAR hoy para {game.game_id}; oferta descartada."
                 )
             else:
                 drawdown = self._paper_repo.get_current_drawdown_fraction(
@@ -859,6 +907,16 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
                     )
                 else:
                     verdict = base_verdict
+                if gate_mode is MarketGateMode.REVIEW_ONLY and math_passed:
+                    market_gate_triggered = True
+                    warnings.append(
+                        "Mercado en modo revision hasta superar Log-Loss del mercado."
+                    )
+                    verdict = (
+                        SignalVerdict.DESCARTAR
+                        if verdict is SignalVerdict.DESCARTAR
+                        else SignalVerdict.REVISION_MANUAL
+                    )
                 breakers = decision.breakers
                 recommended_stake_pct = decision.stake_pct
                 effective_stake_pct = (
@@ -879,6 +937,11 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
                 max_game_exposure_pct=cap_game * 100.0,
                 game_exposure_before_pct=game_exposure_before_pct,
                 dedup_collapsed_count=collapsed_count,
+                max_abs_spread=policy.max_abs_spread,
+                spread_cap_triggered=spread_cap_triggered,
+                market_gate_mode=gate_mode,
+                market_gate_triggered=market_gate_triggered,
+                max_picks_per_game=policy.max_picks_per_game,
             )
             raw_odds_json = _serialize_offer_json(
                 consensus=cand.consensus,
@@ -924,6 +987,7 @@ class GuardedSignalOrchestrator(InjuryAwareSignalOrchestrator):
             if verdict is SignalVerdict.APROBAR and effective_stake_pct > 0.0:
                 game_exposure_used += effective_stake_pct / 100.0
                 approved_keys_today.add(cand.group_key)
+                approved_count_today += 1
 
         final_warnings = (
             _merge_warnings(tuple(warnings), snapshot.warnings)
@@ -1011,6 +1075,12 @@ def _evaluate_market_grid(
             bin_weights = [0.0] * CALIBRATION_DEFAULT_BINS
             bin_preds = [0.0] * CALIBRATION_DEFAULT_BINS
             bin_ys = [0.0] * CALIBRATION_DEFAULT_BINS
+            hp_count = 0
+            hp_weight_sum = 0.0
+            hp_brier_sum = 0.0
+            hp_bin_weights = [0.0] * _HP_N_BINS
+            hp_bin_preds = [0.0] * _HP_N_BINS
+            hp_bin_ys = [0.0] * _HP_N_BINS
             max_ev: float | None = None
             cnt_gte_min = 0
             cnt_gt_sane = 0
@@ -1030,6 +1100,19 @@ def _evaluate_market_grid(
                     bin_weights[idx] += item.loss_weight
                     bin_preds[idx] += item.loss_weight * p_blend
                     bin_ys[idx] += item.loss_weight * item.realized_y
+                    if p_blend >= _HP_THRESHOLD:
+                        hp_count += 1
+                        hp_weight_sum += item.loss_weight
+                        hp_brier_sum += item.loss_weight * (
+                            (p_blend - item.realized_y) ** 2
+                        )
+                        hp_idx = min(
+                            _HP_N_BINS - 1,
+                            max(0, int((p_blend - _HP_THRESHOLD) / _HP_BIN_WIDTH)),
+                        )
+                        hp_bin_weights[hp_idx] += item.loss_weight
+                        hp_bin_preds[hp_idx] += item.loss_weight * p_blend
+                        hp_bin_ys[hp_idx] += item.loss_weight * item.realized_y
                 ev_pct = (p_blend * item.decimal_odds - 1.0) * 100.0
                 if max_ev is None or ev_pct > max_ev:
                     max_ev = ev_pct
@@ -1048,6 +1131,19 @@ def _evaluate_market_grid(
             else:
                 ece_val = None
 
+            if hp_count > 0 and hp_weight_sum > 0.0:
+                hp_brier: float | None = hp_brier_sum / hp_weight_sum
+                hp_ece_acc = 0.0
+                for bw, bp, by in zip(
+                    hp_bin_weights, hp_bin_preds, hp_bin_ys, strict=True
+                ):
+                    if bw > 0.0:
+                        hp_ece_acc += (bw / hp_weight_sum) * abs((bp / bw) - (by / bw))
+                hp_ece: float | None = hp_ece_acc
+            else:
+                hp_brier = None
+                hp_ece = None
+
             if blend_space is BlendSpace.LINEAR:
                 if abs(w - 0.0) <= _EXPOSURE_EPS:
                     market_ll = mean_ll
@@ -1065,6 +1161,10 @@ def _evaluate_market_grid(
                     max_ev_pct=max_ev,
                     count_ev_gte_min=cnt_gte_min,
                     count_ev_gt_max_sane=cnt_gt_sane,
+                    high_prob_threshold=_HP_THRESHOLD,
+                    high_prob_count=hp_count,
+                    high_prob_ece=hp_ece,
+                    high_prob_brier=hp_brier,
                 )
             )
 
